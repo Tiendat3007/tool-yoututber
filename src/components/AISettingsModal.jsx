@@ -1,5 +1,85 @@
-import React, { useState } from 'react';
-import { X, Key, Cpu, Sparkles, ExternalLink, Check, AlertCircle, Server, Zap, Eye, EyeOff } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Key, Cpu, Sparkles, ExternalLink, Check, AlertCircle, Server, Zap, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { fetchOrimise } from '../utils/orimiseFetch';
+
+const ORIMISE_MODEL_GROUPS = [
+  {
+    label: '⭐ Khuyên Dùng Dịch Tu Tiên (Nhanh, Chuẩn, Giá Mềm)',
+    models: [
+      { id: 'gemini-2.5-flash', label: '⚡ gemini-2.5-flash (Chuẩn Tu Tiên & Vision Đồ Họa)' },
+      { id: 'gemini-2.5-flash-lite', label: '⚡ gemini-2.5-flash-lite (Siêu Tiết Kiệm Token & Cực Nhanh)' },
+      { id: 'gemini-3-flash', label: '⚡ gemini-3-flash (Gemini 3 Flash Nhanh & Ổn Định)' },
+      { id: 'gemini-3.1-flash-lite', label: '⚡ gemini-3.1-flash-lite (Gemini 3.1 Flash Lite Tiết Kiệm)' },
+      { id: 'deepseek-v4.1-flash', label: '🐉 deepseek-v4.1-flash (DeepSeek V4.1 — Cực mạnh tiếng Trung & OCR)' },
+      { id: 'qwen-3.6-flash', label: '🐉 qwen-3.6-flash (Qwen 3.6 Flash — Chuyên Hán Việt & Tiên Hiệp)' },
+      { id: 'claude-haiku-4-5-20251001', label: '🔥 claude-haiku-4-5-20251001 (Claude 4.5 Haiku — Tiết Kiệm & Mượt)' },
+      { id: 'claude-haiku-5.5', label: '🔥 claude-haiku-5.5 (Claude Haiku 5.5 Mới)' },
+    ],
+  },
+  {
+    label: '🚀 Google Gemini (3.x & 4.x)',
+    models: [
+      { id: 'gemini-3.1-pro', label: '💎 gemini-3.1-pro (Gemini 3.1 Pro — Suy luận sâu)' },
+      { id: 'gemini-3.5-flash', label: '⚡ gemini-3.5-flash' },
+      { id: 'gemini-3.6-flash', label: '⚡ gemini-3.6-flash' },
+      { id: 'gemini-3.7-flash', label: '⚡ gemini-3.7-flash' },
+      { id: 'gemini-3.8-flash', label: '⚡ gemini-3.8-flash' },
+      { id: 'gemini-4-argon', label: '🚀 gemini-4-argon (Gemini 4 Argon)' },
+      { id: 'gemini-4-carbon', label: '🚀 gemini-4-carbon (Gemini 4 Carbon)' },
+      { id: 'gemini-4-hydrogen', label: '🚀 gemini-4-hydrogen (Gemini 4 Hydrogen)' },
+    ],
+  },
+  {
+    label: '🎨 Anthropic Claude (Văn Phong & Bối Phận Đỉnh Cao)',
+    models: [
+      { id: 'claude-sonnet-4-0', label: '🎨 claude-sonnet-4-0 (Claude Sonnet 4.0)' },
+      { id: 'claude-sonnet-5', label: '🎨 claude-sonnet-5 (Claude Sonnet 5)' },
+      { id: 'claude-sonnet-5.5', label: '🎨 claude-sonnet-5.5 (Claude Sonnet 5.5)' },
+      { id: 'claude-fable-5', label: '🎭 claude-fable-5 (Sáng tạo văn phong)' },
+      { id: 'claude-fable-5.1', label: '🎭 claude-fable-5.1' },
+      { id: 'claude-fable-5.2', label: '🎭 claude-fable-5.2' },
+      { id: 'claude-opus-4.6', label: '👑 claude-opus-4.6' },
+      { id: 'claude-opus-4.7', label: '👑 claude-opus-4.7' },
+      { id: 'claude-opus-4.8', label: '👑 claude-opus-4.8' },
+      { id: 'claude-opus-5', label: '👑 claude-opus-5' },
+      { id: 'claude-opus-5.5', label: '👑 claude-opus-5.5' },
+    ],
+  },
+  {
+    label: '🧠 OpenAI GPT (5.x & 6.x)',
+    models: [
+      { id: 'gpt-5.5', label: 'gpt-5.5' },
+      { id: 'gpt-5.6-lite', label: 'gpt-5.6-lite' },
+      { id: 'gpt-5.6-nano', label: 'gpt-5.6-nano' },
+      { id: 'gpt-5.6-sol', label: 'gpt-5.6-sol' },
+      { id: 'gpt-5.6-luna', label: 'gpt-5.6-luna' },
+      { id: 'gpt-6-astro', label: 'gpt-6-astro' },
+      { id: 'gpt-6-core', label: 'gpt-6-core' },
+      { id: 'gpt-6-sol', label: 'gpt-6-sol' },
+      { id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' },
+      { id: 'gpt-6.1-terra', label: 'gpt-6.1-terra' },
+      { id: 'gpt-6.2-astro', label: 'gpt-6.2-astro' },
+      { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' },
+      { id: 'gpt-6.6-sol', label: 'gpt-6.6-sol' },
+    ],
+  },
+  {
+    label: '🌏 GLM / Kimi / MiMo / MiniMax / Orimise',
+    models: [
+      { id: 'glm-5.2', label: 'glm-5.2' },
+      { id: 'glm-5.3-flash', label: 'glm-5.3-flash' },
+      { id: 'kimi-k3', label: 'kimi-k3' },
+      { id: 'kimi-k3.1-pro', label: 'kimi-k3.1-pro' },
+      { id: 'mimo-2.0-flash', label: 'mimo-2.0-flash (Siêu rẻ)' },
+      { id: 'mimo-2.0-pro', label: 'mimo-2.0-pro' },
+      { id: 'minimax-m3', label: 'minimax-m3' },
+      { id: 'minimax-m3.1-flash', label: 'minimax-m3.1-flash (Siêu rẻ)' },
+      { id: 'orimise-assistant', label: 'orimise-assistant' },
+    ],
+  },
+];
+
+const ORIMISE_MODEL_IDS = ORIMISE_MODEL_GROUPS.flatMap(g => g.models.map(m => m.id));
 
 export default function AISettingsModal({
   isOpen,
@@ -22,7 +102,44 @@ export default function AISettingsModal({
   const [testStatus, setTestStatus] = useState(null);
   const [showOrimiseKey, setShowOrimiseKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [liveModels, setLiveModels] = useState([]);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [modelFetchNote, setModelFetchNote] = useState('');
 
+  const fetchLiveOrimiseModels = useCallback(async () => {
+    if (!orimiseKey || aiProvider !== 'orimise') return;
+    setIsLoadingModels(true);
+    setModelFetchNote('');
+    try {
+      const cleanBase = (orimiseBaseUrl || 'https://api.orimise.com/v1').trim().replace(/\/chat\/completions\/?$/, '').replace(/\/+$/, '');
+      const res = await fetchOrimise(`${cleanBase}/models`, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${orimiseKey}` }
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const ids = Array.isArray(json?.data) ? json.data.map(m => m.id).filter(Boolean).sort() : [];
+        if (ids.length > 0) {
+          setLiveModels(ids);
+          setModelFetchNote(`Đã đồng bộ ${ids.length} model đang bật từ Orimise.`);
+        } else {
+          setModelFetchNote('Không nhận được danh sách model từ Orimise.');
+        }
+      } else {
+        setModelFetchNote(`Không lấy được DS model (${res.status}).`);
+      }
+    } catch (e) {
+      setModelFetchNote('Lỗi kết nối khi lấy DS model Orimise.');
+    } finally {
+      setIsLoadingModels(false);
+    }
+  }, [orimiseKey, orimiseBaseUrl, aiProvider]);
+
+  useEffect(() => {
+    if (isOpen && aiProvider === 'orimise' && orimiseKey && liveModels.length === 0) {
+      fetchLiveOrimiseModels();
+    }
+  }, [isOpen, aiProvider, orimiseKey, liveModels.length, fetchLiveOrimiseModels]);
 
   if (!isOpen) return null;
 
@@ -40,7 +157,7 @@ export default function AISettingsModal({
           ? orimiseBaseUrl
           : `${orimiseBaseUrl.replace(/\/$/, '')}/chat/completions`;
 
-        const response = await fetch(endpoint, {
+        const response = await fetchOrimise(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -179,40 +296,69 @@ export default function AISettingsModal({
               </div>
 
               <div className="form-group">
-                <label className="form-label">Mô Hình AI Đang Hoạt Động (Orimise Active Models):</label>
-                <select
-                  className="input-field select-field"
-                  value={['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-fable-5', 'gemini-3.6-flash', 'gpt-5.6-sol', 'gpt-5.6-luna', 'claude-opus-5'].includes(aiModel) ? aiModel : 'custom'}
-                  onChange={e => {
-                    if (e.target.value !== 'custom') {
-                      setAiModel(e.target.value);
-                    }
-                  }}
-                >
-                  <option value="claude-haiku-4-5-20251001">🔥 claude-haiku-4-5-20251001 (Claude 4.5 Haiku ⭐ KHÔNG PHÍ SÀN, Tiết Kiệm & Dịch Siêu Mượt)</option>
-                  <option value="gemini-2.5-flash-lite">⚡ gemini-2.5-flash-lite (Siêu Tiết Kiệm Token & Cực Nhanh)</option>
-                  <option value="gemini-2.5-flash">⚡ gemini-2.5-flash (Chuẩn Tu Tiên & Vision Đồ Họa)</option>
-                  <option value="claude-fable-5">🎭 claude-fable-5 (Model sáng tạo văn phong & dịch thuật của Orimise)</option>
-                  <option value="claude-sonnet-5">🎨 claude-sonnet-5 (Đỉnh cao văn học Anthropic Claude)</option>
-                  <option value="gemini-3.6-flash">gemini-3.6-flash (Google Gemini 3.6 Mới nhất)</option>
-                  <option value="gpt-5.6-sol">gpt-5.6-sol (Mô hình OpenAI GPT-5.6)</option>
-                  <option value="gpt-5.6-luna">gpt-5.6-luna (Mô hình OpenAI GPT-5.6 Luna)</option>
-                  <option value="claude-opus-5">claude-opus-5 (Anthropic Claude Opus 5)</option>
-                  <option value="custom">⚙️ Tự Nhập Tên Model Khác...</option>
-                </select>
-
-                {!['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-fable-5', 'gemini-3.6-flash', 'gpt-5.6-sol', 'gpt-5.6-luna', 'claude-opus-5'].includes(aiModel) && (
-                  <div className="mt-2">
-                    <label className="text-xs text-muted mb-1 block">Nhập chính xác mã Model từ Orimise:</label>
-                    <input
-                      type="text"
-                      className="input-field font-mono text-cyan input-sm"
-                      value={aiModel}
-                      onChange={e => setAiModel(e.target.value)}
-                      placeholder="VD: claude-haiku-4-5-20251001, claude-fable-5..."
-                    />
-                  </div>
-                )}
+                <label className="form-label" style={{ justifyContent: 'space-between' }}>
+                  <span>Mô Hình AI Đang Hoạt Động (Orimise Active Models):</span>
+                  <button
+                    type="button"
+                    className="link-cyan text-xs"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={fetchLiveOrimiseModels}
+                    disabled={isLoadingModels || !orimiseKey}
+                    title="Tải danh sách mã Model chính xác đang hoạt động từ Orimise API"
+                  >
+                    <RefreshCw size={12} className={isLoadingModels ? 'spinner' : ''} />
+                    <span>{isLoadingModels ? 'Đang tải...' : 'Đồng bộ DS Model Live'}</span>
+                  </button>
+                </label>
+                {(() => {
+                  const activeList = liveModels.length > 0 ? liveModels : ORIMISE_MODEL_IDS;
+                  const isKnown = activeList.includes(aiModel);
+                  return (
+                    <>
+                      <select
+                        className="input-field select-field"
+                        value={isKnown ? aiModel : 'custom'}
+                        onChange={e => {
+                          if (e.target.value !== 'custom') {
+                            setAiModel(e.target.value);
+                          }
+                        }}
+                      >
+                        {liveModels.length > 0 ? (
+                          <optgroup label={`✅ Model Đang Hoạt Động Trên Orimise (${liveModels.length} model)`}>
+                            {liveModels.map(id => (
+                              <option key={id} value={id}>{id}</option>
+                            ))}
+                          </optgroup>
+                        ) : (
+                          ORIMISE_MODEL_GROUPS.map(group => (
+                            <optgroup key={group.label} label={group.label}>
+                              {group.models.map(m => (
+                                <option key={m.id} value={m.id}>{m.label}</option>
+                              ))}
+                            </optgroup>
+                          ))
+                        )}
+                        <option value="custom">⚙️ Tự Nhập Tên Model Khác...</option>
+                      </select>
+                      {modelFetchNote && (
+                        <div className="text-xs text-muted mt-1">{modelFetchNote}</div>
+                      )}
+                      {!isKnown && (
+                        <div className="mt-2">
+                          <label className="text-xs text-muted mb-1 block">Nhập chính xác mã Model từ Orimise:</label>
+                          <input
+                            type="text"
+                            className="input-field font-mono text-cyan input-sm"
+                            value={aiModel}
+                            onChange={e => setAiModel(e.target.value)}
+                            placeholder="VD: gemini-2.5-flash, claude-haiku-4-5-20251001..."
+                          />
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
 

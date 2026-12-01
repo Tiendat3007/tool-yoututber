@@ -1,4 +1,5 @@
 // YouTube Metadata & Thumbnail Prompt AI Engine (Supercharged AI Generation)
+import { fetchOrimise } from './orimiseFetch';
 
 function safeParseAIJson(rawText) {
   if (!rawText) return null;
@@ -173,23 +174,23 @@ QUY TRÌNH 2 BƯỚC BẮT BUỘC KHI XỬ LÝ DỮ LIỆU:
 BƯỚC 1: ĐỌC VÀ HIỂU TRỌN VẸN 100% CỐT TRUYỆN TỪ ĐẦU ĐẾN CUỐI & ẢNH THAM CHIẾU
 - Đọc kỹ toàn bộ từng câu thoại trong tất cả các tập phim SRT được cung cấp bên dưới (không bỏ sót tình tiết nào).
 - Soi kỹ các ảnh tham chiếu nhân vật (nếu có) để nắm rõ diện mạo, y phục, thần kiếm, pháp bảo.
-- Nắm rõ: Nhân vật chính là ai, khởi đầu từ nghịch cảnh nào (bị phế, hủy hôn, đuổi khỏi tông môn, trọng sinh, xuyên không...)?
-- Xuất hiện công pháp, bảo vật hay cơ duyên gì?
-- Những phân đoạn cao trào, vả mặt kẻ thù, đột phá cảnh giới và kết cục của chuỗi tập phim.
+- ⚡ HỆ THỐNG SỨC MẠNH & CẢNH GIỚI: Nắm rõ nhân vật chính và các đối thủ đang ở cảnh giới nào (Luyện Khí, Trúc Cơ, Kim Đan, Nguyên Anh, Hóa Thần, Thần Ma...), sở hữu thể chất/huyết mạch gì, luyện công pháp hay thần thông bí thuật nào?
+- 🏺 HỆ THỐNG BẢO VẬT & THẦN BINH: Xuất hiện thần kiếm, pháp bảo, đỉnh cổ, chuông tiên, đan dược hay dị bảo thượng cổ nào đóng vai trò then chốt?
+- ⚔️ SỰ KIỆN NỔI BẬT & BƯỚC NGOẶT: Nhận diện chính xác các sự kiện gay cấn nhất (bị phế tu vi, hủy hôn, trục xuất khỏi tông môn, trọng sinh, tranh đoạt bí cảnh, đại náo cứu người, chém giết cường giả, vả mặt phản diện).
 
 BƯỚC 2: TỔNG HỢP VÀ SÁNG TẠO BỘ METADATA YOUTUBE CHUẨN VIRAL
 1. TÓM TẮT CỐT TRUYỆN CHI TIẾT (storySummary):
-   - Viết bài tóm tắt mạch lạc, cuốn hút (khoảng 350 - 550 chữ) kể lại toàn bộ diễn biến các tập phim từ mở đầu đến kết thúc để nhà sáng tạo video đọc hiểu trọn vẹn 100% câu chuyện.
+   - Viết bài tóm tắt mạch lạc, cuốn hút (khoảng 350 - 550 chữ) kể lại toàn bộ diễn biến các tập phim từ mở đầu đến kết thúc, làm nổi bật hệ thống sức mạnh, bảo vật và các sự kiện đại chiến cao trào để nhà sáng tạo video đọc hiểu trọn vẹn 100% câu chuyện.
 
 2. 5 TIÊU ĐỀ YOUTUBE CHUẨN 80–90 KÝ TỰ (titles):
-   - Áp dụng công thức viral: [Xuyên Không/Trọng Sinh] + [Nghịch Cảnh Trong Phim] + [Cơ Duyên/Hệ Thống] + [Sức Mạnh] + [Kết Quả Bá Đạo]
+   - Áp dụng công thức viral: [Xuyên Không/Trọng Sinh/Cơ Duyên] + [Nghịch Cảnh/Sự Kiện Trong Phim] + [Bảo Vật/Hệ Thống] + [Cảnh Giới/Sức Mạnh] + [Kết Quả Bá Đạo]
    - Chuẩn độ dài 80 - 90 ký tự. Không dùng tên riêng đích danh (dùng: Hắn, Gã Đệ Tử Tạp Dịch, Kẻ Phế Vật, Ma Tôn...).
    - Chia 5 góc độ hấp dẫn khác nhau dựa trên đúng cốt truyện đã đọc:
-     + Tiêu đề #1: Góc độ Xuyên Không / Trọng Sinh thức tỉnh.
-     + Tiêu đề #2: Góc độ Nghịch cảnh / Bị tông môn ruồng bỏ & vả mặt.
-     + Tiêu đề #3: Góc độ Thần kiếm / Bảo vật vô địch.
-     + Tiêu đề #4: Góc độ Tu La / Ma Đạo / Bá vương giáng thế.
-     + Tiêu đề #5: Góc độ Đột phá cảnh giới / Quét sạch vạn giới.
+     + Tiêu đề #1: Góc độ Xuyên Không / Trọng Sinh thức tỉnh thần thông.
+     + Tiêu đề #2: Góc độ Nghịch cảnh / Bị tông môn ruồng bỏ & vả mặt chấn động.
+     + Tiêu đề #3: Góc độ Thần kiếm / Bảo vật / Thần thông vô địch.
+     + Tiêu đề #4: Góc độ Tu La / Ma Đạo / Đại chiến diệt môn.
+     + Tiêu đề #5: Góc độ Đột phá cảnh giới / Quét sạch chư thiên vạn giới.
 
 3. 5 MẪU CHỮ THUMBNAIL 2 DÒNG TƯƠNG ỨNG 1-1 VỚI TỪNG TIÊU ĐỀ ĐÓ (thumbnailTexts):
    - BẮT BUỘC TẠO ĐỦ 5 MẪU CHỮ THUMBNAIL KHỚP CHÍNH XÁC VỚI 5 TIÊU ĐỀ TRÊN:
@@ -199,8 +200,9 @@ BƯỚC 2: TỔNG HỢP VÀ SÁNG TẠO BỘ METADATA YOUTUBE CHUẨN VIRAL
      + Mẫu #4 tương ứng và bổ trợ cho Tiêu đề #4.
      + Mẫu #5 tương ứng và bổ trợ cho Tiêu đề #5.
    - Mỗi mẫu gồm 2 dòng:
-     * Dòng 1 (line1): 7–10 từ, IN HOA TOÀN BỘ, tạo nghịch cảnh tột cùng hoặc câu hỏi kích thích trí tò mò cực độ (VD: "TÔ SƯ HUYNH XUYÊN KHÔNG...", "BỊ TÔNG MÔN TRỤC XUẤT...").
+     * Dòng 1 (line1): 7–10 từ, IN HOA TOÀN BỘ, tạo nghịch cảnh tột cùng, sự kiện chấn động hoặc bảo vật bí ẩn (VD: "TÔ SƯ HUYNH ĐOẠT ĐƯỢC THẦN KIẾM...", "BỊ TÔNG MÔN PHẾ BỎ TU VI...").
      * Dòng 2 (line2): 7–10 từ, IN HOA TOÀN BỘ, cú twist vả mặt hoặc kết quả bá đạo rung chuyển trời đất (VD: "LIỀN THỨC TỈNH THẦN THÔNG VÔ ĐỊCH!", "MỘT KIẾM CHÉM DIỆT CẢ TÔNG MÔN!").
+
 
 4. MÔ TẢ YOUTUBE CHUẨN SEO & HẤP DẪN (description):
    - Mở đầu bằng đoạn giới thiệu gay cấn về nội dung chuỗi tập phim.
@@ -325,7 +327,7 @@ HÃY THỰC HIỆN ĐÚNG QUY TRÌNH 2 BƯỚC:
       reqBody.response_format = { type: 'json_object' };
     }
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -523,7 +525,7 @@ HÃY TẠO 5 TIÊU ĐỀ VÀ 5 MẪU CHỮ THUMBNAIL 2 DÒNG MỚI THEO ĐÚNG P
       temperature: 0.75
     };
 
-    const res = await fetch(endpoint, {
+    const res = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -652,7 +654,7 @@ HÃY VIẾT LẠI MÔ TẢ YOUTUBE VÀ DANH SÁCH TAGS MỚI THEO ĐÚNG PROMPT 
       temperature: 0.7
     };
 
-    const res = await fetch(endpoint, {
+    const res = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -767,7 +769,7 @@ HÃY VIẾT LẠI TÓM TẮT CỐT TRUYỆN THEO ĐÚNG PROMPT TRÊN. XUẤT RA 
       temperature: 0.7
     };
 
-    const res = await fetch(endpoint, {
+    const res = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -951,7 +953,7 @@ HÃY QUÉT TOÀN BỘ CÁC ẢNH THAM CHIẾU VÀ TOÀN BỘ 100% PHỤ ĐỀ SR
       temperature: 0.8
     };
 
-    const res = await fetch(endpoint, {
+    const res = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1256,6 +1258,14 @@ export async function analyzeAndSuggestStoryScenes({
   const systemPrompt = `You are an Elite Viral YouTube Anime / Donghua Thumbnail Director.
 Your task is to thoroughly analyze the 100% full SRT subtitle dialogue and character references of this movie, and extract 6 to 8 most dramatic, climactic, viral, and visually stunning key scenes (Phân cảnh cao trào đắt giá nhất của chính bộ phim này).
 
+BẮT BUỘC TẬP TRUNG VÀO 3 TRỤ CỘT CỐT LÕI CỦA PHIM:
+1. ⚡ SỨC MẠNH & HỆ THỐNG CẢNH GIỚI:
+   - Các khoảnh khắc nhân vật chính đột phá cảnh giới (Trúc Cơ, Kim Đan, Nguyên Anh, Hóa Thần...), thức tỉnh huyết mạch/thần thông bí mật, thi triển cấm thuật uy lực ngút trời.
+2. 🏺 BẢO VẬT, THẦN BINH & CƠ DUYÊN:
+   - Khoảnh khắc đoạt được Thần Kiếm, Thần Đỉnh, Cổ Tháp, nuốt Dị Hỏa, mở cơ duyên Bí Cảnh thượng cổ hoặc kích hoạt Hệ Thống bí ẩn.
+3. ⚔️ SỰ KIỆN NỔI BẬT & ĐẠI CHIẾN CAO TRÀO:
+   - Bị tông môn/hôn thê ruồng bỏ, phế bỏ tu vi, huyết chiến cứu người thân/sư tỷ, đại náo thánh địa, một kiếm chém diệt cường giả phản diện vả mặt chấn động.
+
 COMPOSITION RULES FOR EACH SCENE:
 - Hero Dominance: The main protagonist MUST be prominent in the close foreground (to lớn, nổi bật ở tiền cảnh chiếm 60-70% khung hình).
 - Multi-character interaction: Describe secondary characters, villains, sect masters, elders, or enemy armies in the midground & background.
@@ -1267,10 +1277,11 @@ Return ONLY valid JSON array with 6-8 scenes:
     {
       "title": "Tên phân cảnh ngắn (3-6 từ)",
       "icon": "💔",
-      "prompt": "Bố cục đa nhân vật: Nhân vật chính [Tên NV] to lớn nổi bật ở tiền cảnh quỳ kiên cường giữa đại điện, tu vi bị phế xiềng xích vỡ vụn, mắt rực sáng thức tỉnh thần thông bí mật, hậu cảnh [Tên Chưởng Môn/Trưởng Lão] và hàng trăm đệ tử nhìn xuống khinh bỉ"
+      "prompt": "Bố cục đa nhân vật: Nhân vật chính [Tên NV] to lớn nổi bật ở tiền cảnh quỳ kiên cường giữa đại điện, tu vi bị phế xiềng xích vỡ vụn, tay nắm chặt [Tên Bảo Vật], mắt rực sáng thức tỉnh [Tên Thần Thông], hậu cảnh [Tên Chưởng Môn/Trưởng Lão] và hàng trăm đệ tử nhìn xuống kinh hãi"
     }
   ]
 }`;
+
 
   const userMessage = `THỂ LOẠI: ${genre}
 ĐỊNH DẠNG: ${contentType}
@@ -1310,7 +1321,7 @@ HÃY PHÂN TÍCH VÀ TRÍCH XUẤT 6 ĐẾN 8 PHÂN CẢNH CAO TRÀO ĐẶC SẮ
       reqBody.response_format = { type: 'json_object' };
     }
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

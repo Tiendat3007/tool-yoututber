@@ -1,4 +1,5 @@
 // AI Auto-Glossary Extractor from Subtitles
+import { fetchOrimise } from './orimiseFetch';
 
 /**
  * Scans subtitle texts from a single file or entire series to automatically discover:
@@ -64,7 +65,7 @@ ${textCorpus.substring(0, 8000)}`;
       ? baseUrl
       : `${baseUrl.replace(/\/$/, '')}/chat/completions`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOrimise(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

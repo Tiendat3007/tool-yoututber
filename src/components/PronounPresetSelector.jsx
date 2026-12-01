@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Layers, CheckCircle2, RefreshCw, Zap } from 'lucide-react';
+import React from 'react';
+import { Layers, CheckCircle2, Zap } from 'lucide-react';
 import { PRONOUN_PRESETS } from '../data/defaultGlossary';
 
 export default function PronounPresetSelector({ activePresetId, setActivePresetId, onApplyPresetToSubtitles }) {

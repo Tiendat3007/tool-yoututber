@@ -1,4 +1,5 @@
 // Vision Character & Location Lore Detection Prompt for Chinese 3D Donghua / Xianxia Videos
+import { fetchOrimise } from './orimiseFetch';
 export const VISION_CHARACTER_PROMPT = `
 Bạn là Chuyên gia Thị giác AI & OCR Phim Hoạt Hình 3D Trung Quốc / Tu Tiên / Huyền Huyễn (Tencent, Bilibili, Youku, iQiyi).
 Nhiệm vụ của bạn là soi kỹ các khung hình video (đã được lật thuận chiều xuôi chuẩn) để tìm và đọc DUY NHẤT 2 LOẠI BẢNG TÊN / THẺ ĐỒ HỌA:
@@ -89,30 +90,29 @@ function computeFrameDifference(data1, data2) {
   return samples > 0 ? diffSum / (samples * 255) : 1.0;
 }
 
-// 🎯 ĐỀ XUẤT 2: Detect if a frame contains potential high-contrast graphic badges / calligraphy text overlay with normalized edge density
-export function computeGraphicBadgeScore(imageData, width, height, customROI = null) {
+// 🎯 ĐỀ XUẤT 2: Detect if a frame contains potential high-contrast graphic badges / calligraphy text overlay
+export function computeGraphicBadgeScore(imageData, width, height) {
   if (!imageData || !imageData.data || width <= 0 || height <= 0) return 0;
   const data = imageData.data;
 
+  // Candidate zones where character/sect badges appear in 3D Donghua:
+  // 1. Left Third: x from 2% to 40%, y from 12% to 88%
+  // 2. Lower/Center Third: x from 20% to 80%, y from 40% to 88%
+  // 3. Right Third: x from 60% to 98%, y from 12% to 88%
+
   const checkZone = (startXRatio, endXRatio, startYRatio, endYRatio) => {
-    const startX = Math.floor(width * Math.max(0, startXRatio));
-    const endX = Math.floor(width * Math.min(1, endXRatio));
-    const startY = Math.floor(height * Math.max(0, startYRatio));
-    const endY = Math.floor(height * Math.min(1, endYRatio));
+    const startX = Math.floor(width * startXRatio);
+    const endX = Math.floor(width * endXRatio);
+    const startY = Math.floor(height * startYRatio);
+    const endY = Math.floor(height * endYRatio);
 
     let edgeCount = 0;
     let highContrastEdges = 0;
-    let textStrokeCrossings = 0;
     let colorBadgeTones = 0;
-    let samples = 0;
-    const step = 2; // Step 2 for high accuracy
+    const step = 3; // Sample step for speed
 
-    for (let y = startY + 2; y < endY - 2; y += step) {
-      let lineTransitions = 0;
-      let prevLum = null;
-
-      for (let x = startX + 2; x < endX - 2; x += step) {
-        samples++;
+    for (let y = startY + 1; y < endY - 1; y += step) {
+      for (let x = startX + 1; x < endX - 1; x += step) {
         const idx = (y * width + x) * 4;
         const r = data[idx];
         const g = data[idx + 1];
@@ -132,49 +132,24 @@ export function computeGraphicBadgeScore(imageData, width, height, customROI = n
         const gradTotal = gradX + gradY;
         if (gradTotal > 45) {
           edgeCount++;
-          if (gradTotal > 95) {
+          if (gradTotal > 85) {
             highContrastEdges++;
           }
         }
 
-        // Check for rapid typography stroke oscillations (Chinese calligraphy characters)
-        if (prevLum !== null && Math.abs(lum - prevLum) > 65) {
-          lineTransitions++;
-        }
-        prevLum = lum;
-
-        // Check for vivid badge colors (red seal box 【主角】/【宗主】 or glowing gold border)
-        if ((r > 145 && g < 75 && b < 75) || (r > 170 && g > 135 && b < 70)) {
+        // Check for vivid badge colors (red seal / gold border)
+        if ((r > 140 && g < 70 && b < 70) || (r > 160 && g > 130 && b < 60)) {
           colorBadgeTones++;
         }
       }
-
-      if (lineTransitions >= 2) {
-        textStrokeCrossings += lineTransitions;
-      }
     }
 
-    if (samples === 0) return 0;
-
-    // Normalized density score (0 to 100)
-    const rawScore = (highContrastEdges * 3.5 + edgeCount * 1.0 + textStrokeCrossings * 2.2 + colorBadgeTones * 4.5);
-    const density = (rawScore / samples) * 100;
-
-    return Math.round(density * 10) / 10;
+    return highContrastEdges * 2.5 + edgeCount + colorBadgeTones * 3;
   };
 
-  // If user provided a custom ROI box { x, y, w, h } in percentages (0 to 100)
-  if (customROI && typeof customROI === 'object' && customROI.w > 0 && customROI.h > 0) {
-    const startX = customROI.x / 100;
-    const endX = (customROI.x + customROI.w) / 100;
-    const startY = customROI.y / 100;
-    const endY = (customROI.y + customROI.h) / 100;
-    return checkZone(startX, endX, startY, endY);
-  }
-
-  const leftZoneScore = checkZone(0.02, 0.42, 0.12, 0.88);
+  const leftZoneScore = checkZone(0.02, 0.40, 0.12, 0.88);
   const centerZoneScore = checkZone(0.20, 0.80, 0.40, 0.88);
-  const rightZoneScore = checkZone(0.58, 0.98, 0.12, 0.88);
+  const rightZoneScore = checkZone(0.60, 0.98, 0.12, 0.88);
 
   return Math.max(leftZoneScore, centerZoneScore, rightZoneScore);
 }
@@ -263,11 +238,9 @@ export async function extractFramesFromVideo(videoFile, {
   intervalSec = 4,
   flipHorizontal = false,
   filterStaticFrames = true, // Smart filter to discard redundant static dialogue shots
-  filterNonBadgeFrames = true, // 🎯 ĐỀ XUẤT 2: Smart filter to discard frames without graphic badge candidates (saves ~70-85% requests)
-  customROI = null, // { x, y, w, h } in percent (0 to 100)
-  filterSensitivity = 'balanced', // 'safe' (threshold 6) | 'balanced' (threshold 10) | 'aggressive' (threshold 14)
+  filterNonBadgeFrames = true, // 🎯 ĐỀ XUẤT 2: Smart filter to discard frames without graphic badge candidates (saves ~60-70% requests)
   minDiffRatio = 0.04, // 4% difference threshold
-  onProgress = () => {},
+  onProgress = () => { },
   videoDuration = 0
 }) {
   return new Promise((resolve, reject) => {
@@ -284,9 +257,6 @@ export async function extractFramesFromVideo(videoFile, {
     canvas.height = 360;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-    // Determine normalized score threshold based on user sensitivity
-    const badgeThreshold = filterSensitivity === 'aggressive' ? 13.0 : (filterSensitivity === 'safe' ? 6.0 : 9.5);
-
     video.onloadedmetadata = async () => {
       const duration = videoDuration || video.duration;
       const timestamps = [];
@@ -295,7 +265,7 @@ export async function extractFramesFromVideo(videoFile, {
       }
 
       const frames = [];
-      let prevSavedImageData = null;
+      let prevImageData = null;
       let skippedCount = 0;
 
       for (let i = 0; i < timestamps.length; i++) {
@@ -327,30 +297,23 @@ export async function extractFramesFromVideo(videoFile, {
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
             ctx.restore();
 
-            // Check Frame Differencing against previous SAVED frame
+            // Check Frame Differencing against previous captured frame
             const currentImageDataObj = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const currentImageData = currentImageDataObj.data;
-            const diff = prevSavedImageData ? computeFrameDifference(prevSavedImageData, currentImageData) : 1.0;
+            const diff = prevImageData ? computeFrameDifference(prevImageData, currentImageData) : 1.0;
+            const isSceneTransition = diff > 0.16; // Significant scene cut
 
-            // 🎯 ĐỀ XUẤT 2: Compute normalized graphic badge score in user selected ROI box
-            const badgeScore = computeGraphicBadgeScore(currentImageDataObj, canvas.width, canvas.height, customROI);
-            const hasBadgeCandidate = badgeScore >= badgeThreshold;
+            // 🎯 ĐỀ XUẤT 2: Check graphic badge candidate score
+            const badgeScore = computeGraphicBadgeScore(currentImageDataObj, canvas.width, canvas.height);
+            const hasBadgeCandidate = badgeScore > 50 || isSceneTransition;
 
-            let shouldSkip = false;
+            const shouldSkipStatic = filterStaticFrames && prevImageData && diff < minDiffRatio;
+            const shouldSkipNoBadge = filterNonBadgeFrames && prevImageData && !hasBadgeCandidate && diff < 0.12;
 
-            // 1. If Non-Badge filter is ON: Frame has no badge candidate in ROI -> SKIP!
-            if (filterNonBadgeFrames && !hasBadgeCandidate) {
-              shouldSkip = true;
-            } 
-            // 2. If Static filter is ON: Frame is almost identical duplicate of previous saved frame -> SKIP!
-            else if (filterStaticFrames && prevSavedImageData && diff < minDiffRatio) {
-              shouldSkip = true;
-            }
-
-            if (shouldSkip) {
+            if (shouldSkipStatic || shouldSkipNoBadge) {
               skippedCount++;
             } else {
-              prevSavedImageData = currentImageData;
+              prevImageData = currentImageData;
 
               // Generate lightweight clean compact thumbnail for UI card display
               const thumbCanvas = document.createElement('canvas');
@@ -386,7 +349,7 @@ export async function extractFramesFromVideo(videoFile, {
                 base64Full,
                 thumbnailCompact,
                 badgeScore,
-                customROI
+                isSceneTransition
               });
             }
             res();
@@ -412,6 +375,8 @@ export async function extractFramesFromVideo(videoFile, {
   });
 }
 
+
+
 // Scan video frames using Gemini Vision or Orimise Vision with Multi-threaded Concurrency & SRT Context Fusion
 export async function scanVideoFramesWithVisionAI({
   frames = [],
@@ -422,24 +387,18 @@ export async function scanVideoFramesWithVisionAI({
   model = 'gemini-2.5-flash-lite',
   batchSize = 12, // User selectable: 12, 15, 20, 30, 40, 50, 60
   concurrency = 5,
-  customROI = null, // { x, y, w, h }
   srtSubtitles = [],
   glossary = [],
-  onProgress = () => {}
+  onProgress = () => { }
 }) {
   if (!frames || frames.length === 0) return [];
   if (!apiKey) {
     throw new Error(`Vui lòng nhập ${aiProvider === 'orimise' ? 'Orimise' : 'Google Gemini'} API Key trong Cấu Hình AI!`);
   }
 
-  let zoneNote = '🌟 LƯU Ý VÙNG QUÉT: Quét toàn bộ khung hình nhưng bỏ qua dải phụ đề thoại ở sát đáy.';
-  if (customROI && customROI.w > 0 && customROI.h > 0) {
-    zoneNote = `📍 TỌA ĐỘ VÙNG QUÉT ĐƯỢC CHỈ ĐỊNH: X từ ${customROI.x}% đến ${Math.round(customROI.x + customROI.w)}%, Y từ ${customROI.y}% đến ${Math.round(customROI.y + customROI.h)}%. Bảng tên nhân vật/thân phận nằm chính xác trong khung này, hãy soi kỹ vùng này và bỏ qua các chữ ở ngoài khung!`;
-  }
-
   // 🧠 Build rich multimodal SRT subtitles context block
   const srtContextBlock = buildSRTContextSummary(srtSubtitles, glossary, 150);
-  const basePrompt = `${VISION_CHARACTER_PROMPT}\n${zoneNote}${srtContextBlock}`;
+  const basePrompt = `${VISION_CHARACTER_PROMPT}${srtContextBlock}`;
 
   // Split frames into batches
   const batches = [];
@@ -450,7 +409,6 @@ export async function scanVideoFramesWithVisionAI({
     });
   }
 
-
   const allDetectedCharacters = [];
   const seenNames = new Set();
   let completedBatches = 0;
@@ -459,12 +417,11 @@ export async function scanVideoFramesWithVisionAI({
   const processBatch = async (batchItem) => {
     const batch = batchItem.frames;
     const batchInfo = batch.map((f, idx) => `[Ô #${idx + 1} lúc ${f.timestampFormatted}]`).join(', ');
-    
+
     // 🎯 ĐỀ XUẤT 3: Build Grid Contact Sheet (Single composite image for all frames in batch)
     const { gridBase64, frameMap } = await createGridContactSheet(batch);
 
-    const userPromptText = `${basePrompt}\n\nDưới đây là BỨC ẢNH MA TRẬN GHÉP ${batch.length} KHUNG HÌNH (Grid Contact Sheet: ${batchInfo}).\nMỗi ô khung hình đều có nhãn vàng in mốc thời gian góc trên bên trái dạng [#1] 00:00:15,000.\n${zoneNote}\nHãy quan sát kỹ từng ô trong ma trận ảnh. Khi phát hiện bảng tên nhân vật hoặc tông môn xuất hiện ở ô nào, hãy đọc đúng số thứ tự "frameIndex" (1 đến ${batch.length}) và "timestamp" in trên ô đó!`;
-
+    const userPromptText = `${basePrompt}\n\nDưới đây là BỨC ẢNH MA TRẬN GHÉP ${batch.length} KHUNG HÌNH (Grid Contact Sheet: ${batchInfo}).\nMỗi ô khung hình đều có nhãn vàng in mốc thời gian góc trên bên trái dạng [#1] 00:00:15,000.\nHãy quan sát kỹ từng ô trong ma trận ảnh. Khi phát hiện bảng tên nhân vật hoặc tông môn xuất hiện ở ô nào, hãy đọc đúng số thứ tự "frameIndex" (1 đến ${batch.length}) và "timestamp" in trên ô đó!`;
 
     let rawResult = '';
 
@@ -485,7 +442,7 @@ export async function scanVideoFramesWithVisionAI({
           ? baseUrl
           : `${baseUrl.replace(/\/$/, '')}/chat/completions`;
 
-        const response = await fetch(endpoint, {
+        const response = await fetchOrimise(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -725,7 +682,7 @@ HÃY TRẢ VỀ DUY NHẤT 1 MẢNG JSON CÁC NHÂN VẬT THEO ĐÚNG CẤU TRÚ
         ? baseUrl
         : `${baseUrl.replace(/\/$/, '')}/chat/completions`;
 
-      const response = await fetch(endpoint, {
+      const response = await fetchOrimise(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -776,7 +733,7 @@ HÃY TRẢ VỀ DUY NHẤT 1 MẢNG JSON CÁC NHÂN VẬT THEO ĐÚNG CẤU TRÚ
       const data = await response.json();
       rawResult = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
     }
-    
+
     // Parse JSON
     let jsonStr = rawResult.trim();
     if (jsonStr.startsWith('```json')) {
@@ -790,42 +747,42 @@ HÃY TRẢ VỀ DUY NHẤT 1 MẢNG JSON CÁC NHÂN VẬT THEO ĐÚNG CẤU TRÚ
       return characters
         .filter(c => isValidLoreEntity(c))
         .map((char, idx) => {
-        // Match character to real file in files array
+          // Match character to real file in files array
 
-        let matchedFile = files[0] || null;
-        if (char.firstFileId) {
-          const directMatch = files.find(f => f.id === char.firstFileId);
-          if (directMatch) matchedFile = directMatch;
-        }
-        if (!matchedFile && char.firstFileName) {
-          const cleanTarget = char.firstFileName.split(/[/\\]/).pop().replace(/\.[^/.]+$/, '').trim().toLowerCase();
-          matchedFile = files.find(f => {
-            const cleanF = f.name.split(/[/\\]/).pop().replace(/\.[^/.]+$/, '').trim().toLowerCase();
-            return cleanF === cleanTarget || cleanF.includes(cleanTarget) || cleanTarget.includes(cleanF);
-          });
-        }
-        if (!matchedFile && files.length > 0) {
-          matchedFile = files[0];
-        }
+          let matchedFile = files[0] || null;
+          if (char.firstFileId) {
+            const directMatch = files.find(f => f.id === char.firstFileId);
+            if (directMatch) matchedFile = directMatch;
+          }
+          if (!matchedFile && char.firstFileName) {
+            const cleanTarget = char.firstFileName.split(/[/\\]/).pop().replace(/\.[^/.]+$/, '').trim().toLowerCase();
+            matchedFile = files.find(f => {
+              const cleanF = f.name.split(/[/\\]/).pop().replace(/\.[^/.]+$/, '').trim().toLowerCase();
+              return cleanF === cleanTarget || cleanF.includes(cleanTarget) || cleanTarget.includes(cleanF);
+            });
+          }
+          if (!matchedFile && files.length > 0) {
+            matchedFile = files[0];
+          }
 
-        return {
-          id: `char_${Date.now()}_${idx}`,
-          name: char.name || 'Nhân vật ẩn danh',
-          originalName: char.originalName || '',
-          role: char.role || 'Chưa rõ',
-          sect: char.sect || 'Vô Môn Phái',
-          realm: char.realm || 'Phàm nhân',
-          firstFileId: matchedFile ? matchedFile.id : (char.firstFileId || ''),
-          firstFileName: matchedFile ? matchedFile.name : (char.firstFileName || ''),
-          firstLineIndex: char.firstLineIndex || 1,
-          firstTimestamp: char.firstTimestamp || '00:01:00,000',
-          firstEndTimestamp: char.firstEndTimestamp || '00:01:05,000',
-          quote: char.quote || '',
-          introTag: char.introTag || `【 NHÂN VẬT: ${char.name.toUpperCase()} | ${char.sect} | ${char.realm} 】`,
-          personality: char.personality || '',
-          enabled: true
-        };
-      });
+          return {
+            id: `char_${Date.now()}_${idx}`,
+            name: char.name || 'Nhân vật ẩn danh',
+            originalName: char.originalName || '',
+            role: char.role || 'Chưa rõ',
+            sect: char.sect || 'Vô Môn Phái',
+            realm: char.realm || 'Phàm nhân',
+            firstFileId: matchedFile ? matchedFile.id : (char.firstFileId || ''),
+            firstFileName: matchedFile ? matchedFile.name : (char.firstFileName || ''),
+            firstLineIndex: char.firstLineIndex || 1,
+            firstTimestamp: char.firstTimestamp || '00:01:00,000',
+            firstEndTimestamp: char.firstEndTimestamp || '00:01:05,000',
+            quote: char.quote || '',
+            introTag: char.introTag || `【 NHÂN VẬT: ${char.name.toUpperCase()} | ${char.sect} | ${char.realm} 】`,
+            personality: char.personality || '',
+            enabled: true
+          };
+        });
     }
     return [];
   } catch (err) {
@@ -922,8 +879,8 @@ export function isInvalidLoreValue(val) {
   if (!val || typeof val !== 'string') return true;
   const clean = val.trim().toLowerCase();
   return [
-    'n/a', 'na', 'n\\a', 'n / a', 'n.a', 'none', 'null', 'unknown', 'undefined', 
-    'chưa rõ', 'không rõ', 'không xác định', 'vô môn phái', 'vô', 
+    'n/a', 'na', 'n\\a', 'n / a', 'n.a', 'none', 'null', 'unknown', 'undefined',
+    'chưa rõ', 'không rõ', 'không xác định', 'vô môn phái', 'vô',
     'phàm nhân', '-', '--', '...', 'nhân vật', 'nhân vật phụ', 'ẩn danh', 'không'
   ].includes(clean);
 }
@@ -1162,8 +1119,8 @@ export function generateCharacterIntroSRT(characters, files, isFullMovie = false
   const activeChars = characters.filter(c => c.enabled !== false);
   if (activeChars.length === 0) return '';
 
-  const { fileOffsets, totalMovieDurationMs } = isFullMovie 
-    ? computeFileOffsets(files, fileDurations, gapSeconds) 
+  const { fileOffsets, totalMovieDurationMs } = isFullMovie
+    ? computeFileOffsets(files, fileDurations, gapSeconds)
     : { fileOffsets: {}, totalMovieDurationMs: 0 };
 
   const durationMs = (Number(displayDurationSec) || 2) * 1000;
@@ -1208,9 +1165,22 @@ export function generateCharacterIntroSRT(characters, files, isFullMovie = false
 }
 
 // Generate Beautiful Advanced ASS Subtitle file (Top-Center Glowing Yellow Ancient Calligraphy Style, Strictly Sorted, 2s Duration)
-export function generateCharacterIntroASS(characters, files, isFullMovie = false, fileDurations = {}, gapSeconds = 0, displayDurationSec = 2, templateMode = 'clean_compact', customPattern = '') {
+export function cssHexToAssColor(hex, fallback = '&H0000F2FE&') {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return fallback;
+  const rgb = m[1].toUpperCase();
+  const rr = rgb.slice(0, 2);
+  const gg = rgb.slice(2, 4);
+  const bb = rgb.slice(4, 6);
+  return `&H00${bb}${gg}${rr}&`;
+}
+
+export function generateCharacterIntroASS(characters, files, isFullMovie = false, fileDurations = {}, gapSeconds = 0, displayDurationSec = 2, templateMode = 'clean_compact', customPattern = '', tagPos = null, tagStyle = null) {
   const activeChars = characters.filter(c => c.enabled !== false);
   if (activeChars.length === 0) return '';
+
+  const tagFontSize = Math.max(24, Math.min(84, Math.round(Number(tagStyle?.fontSize) || 48)));
+  const tagAssColor = tagStyle?.colorHex ? cssHexToAssColor(tagStyle.colorHex, '&H0000F2FE&') : '&H0000F2FE&';
 
   const assHeader = `[Script Info]
 Title: Character Intro Tags
@@ -1223,7 +1193,7 @@ PlayResY: 1080
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: CharacterIntro,Arial,48,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,3,2,8,20,20,40,1
+Style: CharacterIntro,Arial,${tagFontSize},${tagAssColor},&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,3,2,8,20,20,40,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1238,8 +1208,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return `${main}.${centis}`;
   };
 
-  const { fileOffsets, totalMovieDurationMs } = isFullMovie 
-    ? computeFileOffsets(files, fileDurations, gapSeconds) 
+  const { fileOffsets, totalMovieDurationMs } = isFullMovie
+    ? computeFileOffsets(files, fileDurations, gapSeconds)
     : { fileOffsets: {}, totalMovieDurationMs: 0 };
 
   const durationMs = (Number(displayDurationSec) || 2) * 1000;
@@ -1272,9 +1242,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   // ⚡ CRITICAL: SORT STRICTLY CHRONOLOGICALLY
   tagItems.sort((a, b) => a.startMs - b.startMs);
 
+  let posPrefix = '';
+  if (tagPos && typeof tagPos.x === 'number' && typeof tagPos.y === 'number') {
+    const px = Math.round(Math.max(0.05, Math.min(0.95, tagPos.x)) * 1920);
+    const py = Math.round(Math.max(0.05, Math.min(0.95, tagPos.y)) * 1080);
+    posPrefix = `\\an5\\pos(${px},${py})`;
+  }
+
   let dialogueLines = [];
   tagItems.forEach(item => {
-    dialogueLines.push(`Dialogue: 0,${toAssTime(item.startMs)},${toAssTime(item.endMs)},CharacterIntro,,0,0,0,,{\\fad(300,300)\\b1\\c&H00F2FE&\\3c&H000000&}${item.text}`);
+    dialogueLines.push(`Dialogue: 0,${toAssTime(item.startMs)},${toAssTime(item.endMs)},CharacterIntro,,0,0,0,,{${posPrefix}\\fad(300,300)\\b1\\c${tagAssColor}\\3c&H000000&}${item.text}`);
   });
 
   return assHeader + dialogueLines.join('\n');
@@ -1295,7 +1272,7 @@ export function stitchAllFilesToFullMovieSRT(files, fileDurations = {}, gapSecon
 
   files.forEach((file, fileIdx) => {
     const fileSubs = file.subtitles || [];
-    
+
     fileSubs.forEach(sub => {
       const subStartMs = srtTimeToMs(sub.startTime);
       const subEndMs = srtTimeToMs(sub.endTime);
@@ -1411,7 +1388,7 @@ export async function readMediaDuration(file) {
           try {
             URL.revokeObjectURL(url);
             video.src = '';
-          } catch {}
+          } catch { }
           resolve(dur);
         }
       };

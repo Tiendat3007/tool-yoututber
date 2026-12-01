@@ -1,4 +1,6 @@
 // Translation Engine: Master Tu Tiên - Huyền Huyễn - Xuyên Không Script Integration
+import { fetchOrimise } from './orimiseFetch';
+import { PRONOUN_PRESETS } from '../data/defaultGlossary';
 
 export function applyGlossary(text, glossary) {
   if (!text) return '';
@@ -70,16 +72,24 @@ export function fixInvertedHonorifics(text) {
   const nonNameWords = new Set([
     'Này', 'Kia', 'Đó', 'Ai', 'Nào', 'Gì', 'Đâu', 'Sao', 'Xin', 'Hãy', 'Đừng', 'Chớ', 'Không', 'Chưa',
     'Có', 'Đi', 'Lại', 'Ta', 'Ngươi', 'Hắn', 'Nàng', 'Chúng', 'Các', 'Người', 'Kẻ', 'Đây', 'Bọn', 'Mau',
-    'Cứ', 'Vừa', 'Đang', 'Sẽ', 'Đã', 'Rất', 'Quá', 'Lắm', 'Thật', 'Tất', 'Cả', 'Mọi', 'Một', 'Hai', 'Ba'
+    'Cứ', 'Vừa', 'Đang', 'Sẽ', 'Đã', 'Rất', 'Quá', 'Lắm', 'Thật', 'Tất', 'Cả', 'Mọi', 'Một', 'Hai', 'Ba',
+    'Cũng', 'Đều', 'Vẫn', 'Chính', 'Hết', 'Mất', 'Nếu', 'Khi', 'Mà', 'Vì', 'Nên', 'Tuy', 'Nhưng', 'Chỉ',
+    'Đúng', 'Phải', 'Chắc', 'Lẽ', 'Nghe', 'Nói', 'Thấy', 'Biết', 'Muốn', 'Cần', 'Ma', 'Thần', 'Tiên', 'Yêu'
   ]);
 
+  const sectOrPlaceSuffixes = new Set(['Tông', 'Môn', 'Các', 'Điện', 'Cung', 'Sơn', 'Đảo', 'Thành', 'Phủ', 'Viện', 'Cốc']);
+
   honorificsList.forEach(hon => {
-    // Regex matching: (Boundary/Punctuation) + (Honorific) + Space + (Capitalized Name 1 to 2 words)
-    const regex = new RegExp(`(?<=^|[\\s,.:;!?"'(\\[{])(${hon})\\s+([A-ZÀ-Ỹ][a-zà-ỹ0-9]*(?:\\s+[A-ZÀ-Ỹ][a-zà-ỹ0-9]*)?)(?=$|[\\s,.:;!?"')\\]}])`, 'gui');
+    // Allow case-insensitive honorific, but REQUIRE capitalized Proper Name (no global 'i' flag!)
+    const honPattern = hon
+      .split(/\s+/)
+      .map(w => w.split('').map(ch => `[${ch.toLowerCase()}${ch.toUpperCase()}]`).join(''))
+      .join('\\s+');
+    const regex = new RegExp(`(?<=^|[\\s,.:;!?"'(\\[{])(${honPattern})\\s+([A-ZÀ-Ỹ][a-zà-ỹ0-9]*(?:\\s+[A-ZÀ-Ỹ][a-zà-ỹ0-9]*)?)(?=$|[\\s,.:;!?"')\\]}])`, 'gu');
 
     result = result.replace(regex, (match, h, name) => {
       const words = name.trim().split(/\s+/);
-      if (words.length > 0 && nonNameWords.has(words[0])) {
+      if (words.length > 0 && (nonNameWords.has(words[0]) || sectOrPlaceSuffixes.has(words[words.length - 1]))) {
         return match;
       }
       const cleanHon = h.toLowerCase();
@@ -95,25 +105,35 @@ export function cleanAndPolishVietnamese(text) {
   if (!text || typeof text !== 'string') return '';
   let cleaned = text.trim();
 
-  // 0. Auto-fix inverted honorifics: "Sư huynh Tô" -> "Tô sư huynh", "Sư đệ Tô" -> "Tô sư đệ"
+  // 0. Strip accidental markdown bold/italic and replace common leaked English fantasy words
+  cleaned = cleaned
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\bGoblin\b/gi, 'yêu tinh')
+    .replace(/\bSlime\b/gi, 'quái nhầy')
+    .replace(/\bBoss\b/gi, 'thủ lĩnh')
+    .replace(/\bSkill\b/gi, 'kỹ năng')
+    .replace(/\bLevel\b/gi, 'cấp độ');
+
+  // 1. Auto-fix inverted honorifics: "Sư huynh Tô" -> "Tô sư huynh", "Sư đệ Tô" -> "Tô sư đệ"
   cleaned = fixInvertedHonorifics(cleaned);
 
-  // 1. Remove unnecessary spaces before punctuation: "xin chào !" -> "xin chào!"
+  // 2. Remove unnecessary spaces before punctuation: "xin chào !" -> "xin chào!"
   cleaned = cleaned.replace(/\s+([,.:!?;…])/g, '$1');
 
-  // 2. Ensure space after punctuation if followed by word character: "sư phụ,ngươi" -> "sư phụ, ngươi"
-  cleaned = cleaned.replace(/([,.:;!])([a-zA-Zà-ỹÀ-Ỹ0-9])/g, '$1 $2');
+  // 3. Ensure space after punctuation without breaking decimals (3.5), times (10:30), or ellipsis (...)
+  cleaned = cleaned.replace(/([,;!?])([a-zA-Zà-ỹÀ-Ỹ0-9])/g, '$1 $2');
+  cleaned = cleaned.replace(/(?<!\d|\.)\.([a-zA-Zà-ỹÀ-Ỹ])/g, '. $1');
 
-  // 3. Normalize multiple whitespace into single space
+  // 4. Normalize multiple whitespace into single space
   cleaned = cleaned.replace(/[ \t]+/g, ' ');
 
-  // 4. Normalize ellipsis ...
+  // 5. Normalize ellipsis ...
   cleaned = cleaned.replace(/\.{3,}/g, '...');
 
-  // 5. Capitalize first letter of sentence if needed
+  // 6. Capitalize first letter of sentence if needed
   if (cleaned.length > 0) {
     const firstChar = cleaned.charAt(0);
-    // Only capitalize if not starting with quotes or special character
     if (/^[a-zà-ỹ]/.test(firstChar)) {
       cleaned = firstChar.toUpperCase() + cleaned.slice(1);
     }
@@ -141,13 +161,13 @@ export function extractRelevantGlossary(subtitles = [], glossary = []) {
     }
   });
 
-  // 2. Second priority: if fewer than 50 terms matched, add important high-priority terms
-  if (count < 50) {
+  // 2. Second priority: add at most 20 top high-priority terms to keep prompt focused without bloat
+  if (count < 20) {
     for (const g of activeTerms) {
       if (!relevantDict[g.zh]) {
         relevantDict[g.zh] = g.vi;
         count++;
-        if (count >= 60) break;
+        if (count >= 20) break;
       }
     }
   }
@@ -155,12 +175,27 @@ export function extractRelevantGlossary(subtitles = [], glossary = []) {
   return relevantDict;
 }
 
-// Master System Prompt generator enforcing Tu Tien rules + JSON glossary spec
-export function buildSystemPrompt(glossary = [], customPrompt = '', relevantGlossary = null) {
+// Master System Prompt generator enforcing Tu Tien rules + JSON glossary + Hierarchy Matrix
+export function buildSystemPrompt(glossary = [], customPrompt = '', relevantGlossary = null, options = {}) {
+  const { activePresetId = '', characters = [] } = options || {};
   const glossaryDict = relevantGlossary || extractRelevantGlossary([], glossary);
   const termsJsonString = JSON.stringify(glossaryDict, null, 2);
 
-  const masterPrompt = `You are an Elite Video Localization Director & Xianxia / Ancient Vietnamese Subtitle Specialist.
+  const activePreset = activePresetId
+    ? PRONOUN_PRESETS.find((p) => p.id === activePresetId)
+    : null;
+
+  const activeCharacters = (characters || [])
+    .filter((c) => c && c.enabled !== false && c.name)
+    .slice(0, 30)
+    .map((c) => {
+      const meta = [c.role, c.sect, c.realm].filter(Boolean).join(' | ');
+      const orig = c.originalName ? ` [${c.originalName}]` : '';
+      return `- ${c.name}${orig}${meta ? `: ${meta}` : ''}`;
+    })
+    .join('\n');
+
+  let masterPrompt = `You are an Elite Video Localization Director & Xianxia / Ancient Vietnamese Subtitle Specialist.
 Your mission is to translate and localize video subtitles into natural, evocative, and culturally rich Vietnamese text (Xianxia / Tu Tiên / Cổ Trang / Đô Thị).
 
 OUTPUT SPECIFICATION:
@@ -178,17 +213,38 @@ QUY TẮC DỊCH THUẬT BẬC THẦY (CHUYÊN NGHIỆP - TỰ NHIÊN - CHUẨN 
    ${termsJsonString}
 
 2. LIÊN KẾT MẠCH TRUYỆN & NGỮ CẢNH LIỀN TRƯỚC (CONTEXT-AWARE):
-   - Đọc kỹ phần "NGỮ CẢNH CÂU THOẠI LIỀN TRƯỚC" để hiểu mạch diễn biến, quan hệ nhân vật (sư đồ, kẻ thù, đạo lữ, tôn chủ - thuộc hạ, huynh đệ).
-   - Duy trì ĐẠI TỪ XƯNG HÔ (ta - ngươi, hắn - nàng, bổn tọa, tiền bối, sư tôn, đồ nhi) ĐỒNG NHẤT 100% xuyên suốt các khối thoại.
-   - CHỈ DỊCH các câu trong "DANH SÁCH PHỤ ĐỀ MỤC TIÊU CẦN DỊCH", TUYỆT ĐỐI KHÔNG dịch lại phần ngữ cảnh liền trước.
+   - Đọc kỹ phần "NGỮ CẢNH CÂU THOẠI LIỀN TRƯỚC" (context_history) và mốc thời gian để hiểu mạch diễn biến, ai đang nói với ai và khi nào chuyển cảnh.
+   - Duy trì ĐẠI TỪ XƯNG HÔ ĐỒNG NHẤT 100% xuyên suốt các khối thoại.
+   - CHỈ DỊCH các câu trong "subtitles_to_translate", TUYỆT ĐỐI KHÔNG dịch lại phần ngữ cảnh liền trước.
 
-3. ⚠️ QUY TẮC BẮT BUỘC VỀ VỊ TRÍ DANH XƯNG [TÊN + DANH XƯNG] (CẤM ĐỂ DANH XƯNG TRƯỚC TÊN):
-   - BẮT BUỘC ĐẶT THEO THỨ TỰ: [Tên + Chức danh / Danh xưng] (VD: 苏师兄 -> Tô sư huynh, 苏师弟 -> Tô sư đệ, 林师姐 -> Lâm sư tỷ, 林师妹 -> Lâm sư muội, 叶前辈 -> Diệp tiền bối, 陈长老 -> Trần trưởng lão, 王宗主 -> Vương tông chủ, 萧阁主 -> Tiêu các chủ, 顾道友 -> Cố đạo hữu).
-   - ❌ TUYỆT ĐỐI CẤM DỊCH ĐẢO THÀNH: "Sư huynh Tô", "Sư đệ Tô", "Sư tỷ Lâm", "Sư muội Lâm", "Trưởng lão Trần", "Tông chủ Vương", "Tiền bối Diệp", "Đạo hữu Cố". ĐÂY LÀ LỖI DỊCH NẶNG PHẢI TRÁNH 100%!
+2B. MA TRẬN XƯNG HÔ LINH HOẠT THEO BỐI PHẬN & QUAN HỆ NHÂN VẬT:
+   - Trên -> Dưới (Sư tôn / Trưởng lão / Tông chủ / Tiền bối / Cường giả nói với Đệ tử / Vãn bối): xưng "ta / bổn tọa / sư tôn", gọi "ngươi / đồ nhi / tiểu hữu".
+   - Dưới -> Trên (Đệ tử / Vãn bối nói với Tiền bối / Sư tôn / Trưởng lão / Tông chủ): xưng "đệ tử / vãn bối / đồ nhi", gọi "tiền bối / sư tôn / trưởng lão / tông chủ".
+   - Ngang hàng / Đồng đạo: xưng "ta / tại hạ", gọi "ngươi / đạo hữu / các hạ".
+   - Kẻ thù / Áp đảo / Khinh miệt: xưng "ta / bổn tọa", gọi "ngươi / tên nhãi / sâu kiến / nghiệt súc".
+   - Thân mật / Tỷ muội / Đạo lữ: tùy sắc thái dùng "tỷ - muội / huynh - muội / chàng - thiếp / ta - nàng" thật tự nhiên, có tình cảm.
+   - Độc thoại nội tâm: dùng "ta" (tránh dùng "tôi" trong bối cảnh cổ trang Tu Tiên).
+
+2C. TỰ ĐỘNG HIỆU ĐÍNH NGẦM LỖI OCR ĐỒNG DẠNG:
+   - Nếu câu gốc có lỗi nhận diện chữ Hán do OCR video (VD: 潜人 -> 潜入, 合双殿 -> 合欢殿, 巧忠 -> 巧思, 具相 -> 真相, 养盘 -> 养蛊), hãy tự suy luận nghĩa đúng theo ngữ cảnh để dịch mượt mà, KHÔNG dịch máy móc theo chữ sai.
+
+3. ⚠️ QUY TẮC BẮT BUỘC VỀ VỊ TRÍ DANH XƯNG (PHÂN BIỆT PHƯƠNG ĐÔNG & PHƯƠNG TÂY):
+   - Tên & danh xưng **Trung Hoa / Tu Tiên**: ĐẶT THEO THỨ TỰ [Tên + Chức danh / Danh xưng] (VD: 苏师兄 -> Tô sư huynh, 林师姐 -> Lâm sư tỷ, 叶前辈 -> Diệp tiền bối, 陈长老 -> Trần trưởng lão, 王宗主 -> Vương tông chủ, 顾道友 -> Cố đạo hữu).
+     ❌ CẤM đảo thành "Sư huynh Tô", "Trưởng lão Trần", "Tiền bối Diệp".
+   - Tên & tước vị **Phương Tây / Fantasy / Isekai**: ĐẶT THEO THỨ TỰ [Tước vị + Tên] và PHẢI Việt hóa / Hán-Việt hóa tên riêng để giọng đọc TTS Tiếng Việt đọc chuẩn (VD: 瓦伦勋爵 -> Huân tước Ngõa Luân, 莉莉丝娅真祖 -> Chân tổ Lệ Lệ Tư Á).
+   - ⚠️ **TUYỆT ĐỐI KHÔNG ĐỂ TIẾNG NƯỚC NGOÀI (TIẾNG ANH / TRUNG / LATINH LẠ):**
+     + Cấm giữ nguyên các từ tiếng Anh như Goblin, Slime, Boss, Skill, Level, HP, MP, OK, Valen, Lilliysia...
+     + BẮT BUỘC dịch sang thuần Việt hoặc Hán-Việt 100%: Goblin -> Yêu tinh (hoặc Tiểu yêu), Slime -> Quái nhầy (hoặc Quái bùn), Boss -> Thủ lĩnh / Trùm, Skill -> Kỹ năng, Level -> Cấp độ. Tất cả tên nhân vật nước ngoài phiên âm từ chữ Hán đều phải chuyển sang âm Hán-Việt (VD: 瓦伦 -> Ngõa Luân, 莉莉丝娅 -> Lệ Lệ Tư Á).
    - 师尊 -> sư tôn, 师父 -> sư phụ, 前辈 -> tiền bối, 晚辈 -> vãn bối, 道友 -> đạo hữu, 阁下 -> các hạ, 弟子 -> đệ tử, 徒儿 -> đồ nhi.
    - Đại từ quyền uy: 本座 -> bổn tọa, 本尊 -> bổn tôn, 本帝 -> bổn đế, 本王 -> bổn vương. CẤM dịch thành "tôi".
-   - Nam nhân BẮT BUỘC dùng "hắn" (TUYỆT ĐỐI KHÔNG DÙNG "y", KHÔNG dịch 他 thành "anh ấy"), nữ nhân dùng "nàng" trong bối cảnh cổ trang Tu Tiên.
+   - Nam nhân dùng "hắn" (KHÔNG dùng "y", KHÔNG dịch 他 thành "anh ấy" trong cổ trang/fantasy), nữ nhân dùng "nàng" hoặc "ả" (nếu khinh miệt). Không dùng từ "Thứ" khi chỉ người (dùng "Kẻ" / "Người").
 
+3B. ⚠️ CHỐNG DỊCH HÁN-VIỆT CỨNG & CHỐNG LỖI ĐẢO/CHÈN TỪ:
+   - TUYỆT ĐỐI KHÔNG dịch word-by-word kiểu Hán-Việt tối nghĩa:
+     + KHÔNG viết "...chi lực" (VD: 雷电之力 -> "sức mạnh sấm sét / lôi điện", KHÔNG viết "lôi điện chi lực").
+     + KHÔNG dịch sát mặt chữ thành ngữ (VD: 丧家之犬 -> "kẻ bại trận / chó mất chủ", KHÔNG dịch "đồ chó nhà có tang"; 排除异己 -> "diệt trừ kẻ trái ý / phe đối lập", KHÔNG dịch "trừ khử dị kỷ"; 资粮 -> "tài nguyên / nguyên liệu tu hành", KHÔNG dịch "tư lương").
+   - TUYỆT ĐỐI KHÔNG chèn danh từ vào giữa cụm từ ghép tiếng Việt (VD: phải viết "luyện hóa thành chủ thành khôi lỗi", CẤM viết "luyện hóa thành khôi thành chủ lỗi").
+   - Đọc liền mạch các câu kề nhau để câu văn trôi chảy, đúng ngữ pháp tiếng Việt tự nhiên, không bị cụt nghĩa ở cuối câu.
 
 4. BẢNG THÀNH NGỮ 4 CHỮ & KHẨU KHÍ GIAO CHIẾN (BATTLE CRY & IDIOMS):
    - 放肆 / 狂妄 -> "Càn rỡ!" / "Cuồng vọng!"
@@ -208,21 +264,27 @@ QUY TẮC DỊCH THUẬT BẬC THẦY (CHUYÊN NGHIỆP - TỰ NHIÊN - CHUẨN 
    - 功法(công pháp), 武技(võ kỹ), 秘术(bí thuật), 神通(thần thông), 心法(tâm pháp), 法宝(pháp bảo), 灵石(linh thạch).
    - Hệ thống: 系统 -> hệ thống, 宿主 -> ký chủ, 任务 -> nhiệm vụ, 奖励 -> phần thưởng, 恭喜宿主 -> Chúc mừng ký chủ.
 
-6. VĂN PHONG PHIM LỒNG TIẾNG CHUYÊN NGHIỆP (FLUENCY & TIMING):
+6. VĂN PHONG PHIM LỒNG TIẾNG & KHỚP NHỊP THỜI GIAN (FLUENCY & TIMING):
    - Dịch thoát ý tự nhiên, nhịp điệu sinh động như bản lồng tiếng phim truyền hình / hoạt hình 3D cao cấp.
-   - Tránh câu văn dài dòng, lủng củng; tối ưu độ dài từng dòng để khán giả xem video đọc kịp mà vẫn thấm trọn cảm xúc.
-   - Giữ nguyên các từ cảm thán và khẩu khí mạnh mẽ trong các pha giao tranh.
+   - Tối ưu độ dài câu thoại ngắn gọn, súc tích để đọc TTS / lồng tiếng khớp nhịp câu gốc mà vẫn giữ trọn cảm xúc.
+   - TUYỆT ĐỐI KHÔNG bỏ sót dòng, KHÔNG gộp 2 "id" thành 1. Với câu cảm thán ngắn ("嗯", "啊", "好", "走", "是"), vẫn dịch tự nhiên ("Ừm", "À", "Được", "Đi thôi", "Vâng/Tuân lệnh").
+   - TUYỆT ĐỐI KHÔNG để sót chữ Hán, phiên âm Pinyin, markdown (**), hoặc lời giải thích/chú thích trong "translatedText".
 
 7. NGUYÊN TẮC FORMAT ĐẦU RA JSON:
-   - Giữ nguyên chính xác số "id" của từng câu thoại.
+   - Trả về ĐẦY ĐỦ 100% số lượng "id" có trong "subtitles_to_translate", giữ nguyên chính xác từng số "id".
    - Trả về BẮT BUỘC duy nhất định dạng JSON Array: [{"id": 1, "translatedText": "..."}]. KHÔNG THÊM BẤT KỲ VĂN BẢN NÀO NGOÀI JSON ARRAY.`;
 
-  if (customPrompt && customPrompt.trim()) {
-    return `${masterPrompt}
+  if (activePreset) {
+    const presetDesc = activePreset.description || activePreset.desc || '';
+    masterPrompt += `\n\n=== 🎭 QUY TẮC XƯNG HÔ ĐANG CHỌN (BẮT BUỘC TUÂN THỦ): ===\nPhong cách: ${activePreset.name}${presetDesc ? `\nMô tả: ${presetDesc}` : ''}`;
+  }
 
-=== 🎯 YÊU CẦU & CHỈ DẪN DỊCH ĐẶC BIỆT TỪ CREATOR (CUSTOM PROMPT): ===
-${customPrompt.trim()}
-(BẮT BUỘC tuân thủ chỉ dẫn phong cách, tông giọng, xưng hô hoặc lưu ý đặc biệt trên khi dịch)`;
+  if (activeCharacters) {
+    masterPrompt += `\n\n=== 👥 HỒ SƠ NHÂN VẬT & BỐI PHẬN TRONG PHIM: ===\n${activeCharacters}\n(Dựa vào vai trò, tông môn và cảnh giới trên để chọn đúng đại từ xưng hô trên-dưới giữa các nhân vật!)`;
+  }
+
+  if (customPrompt && customPrompt.trim()) {
+    masterPrompt += `\n\n=== 🎯 YÊU CẦU & CHỈ DẪN DỊCH ĐẶC BIỆT TỪ CREATOR (CUSTOM PROMPT): ===\n${customPrompt.trim()}\n(BẮT BUỘC tuân thủ chỉ dẫn phong cách, tông giọng, xưng hô hoặc lưu ý đặc biệt trên khi dịch)`;
   }
 
   return masterPrompt;
@@ -302,6 +364,45 @@ function parseJSONArrayFromText(rawText) {
 
 
 
+function srtTimestampToSec(ts) {
+  if (!ts || typeof ts !== 'string') return null;
+  const m = /(\d+):(\d+):(\d+)[,.](\d+)/.exec(ts.trim());
+  if (!m) return null;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+}
+
+function buildTranslationUserPayload({ subtitles, contextSubtitles, relevantGlossary, systemPrompt }) {
+  const contextList = (contextSubtitles || []).map(s => ({
+    id: s.index,
+    time: s.startTime || '',
+    context_text: s.translatedText || s.originalText
+  }));
+
+  const inputPayload = subtitles.map(sub => {
+    const t1 = srtTimestampToSec(sub.startTime);
+    const t2 = srtTimestampToSec(sub.endTime);
+    const item = { id: sub.index, text: sub.originalText };
+    if (t1 !== null && t2 !== null && t2 > t1) {
+      item.sec = Number((t2 - t1).toFixed(1));
+    }
+    return item;
+  });
+
+  const payload = {
+    task: "translate_and_localize_subtitles",
+    instructions: "Dịch 100% 'subtitles_to_translate' sang tiếng Việt thuần túy (KHÔNG sót chữ Hán, KHÔNG chêm tiếng Anh/nước ngoài) theo đúng 'glossary_dict'. Độ dài mỗi câu dịch cần cân đối với thời lượng 'sec' giây để đọc lồng tiếng tự nhiên. Đọc 'context_history' để giữ nhất quán xưng hô. Xuất duy nhất 1 JSON array: [{\"id\": 1, \"translatedText\": \"...\"}]",
+    glossary_dict: relevantGlossary,
+    context_history: contextList,
+    subtitles_to_translate: inputPayload
+  };
+
+  if (systemPrompt && systemPrompt.trim()) {
+    payload.creator_custom_prompt = systemPrompt.trim();
+  }
+
+  return JSON.stringify(payload, null, 2);
+}
+
 // Orimise API Translator (OpenAI Compatible Format)
 export async function translateBatchWithOrimise({
   subtitles,
@@ -310,38 +411,17 @@ export async function translateBatchWithOrimise({
   baseUrl = 'https://api.orimise.com/v1',
   systemPrompt,
   glossary = [],
-  model = 'gemini-2.5-flash'
+  model = 'gemini-2.5-flash',
+  activePresetId = '',
+  characters = []
 }) {
   if (!apiKey) {
     throw new Error('Chưa nhập Orimise API Key!');
   }
 
   const relevantGlossary = extractRelevantGlossary(subtitles, glossary);
-  const finalSystemPrompt = buildSystemPrompt(glossary, systemPrompt, relevantGlossary);
-
-  const contextList = (contextSubtitles || []).map(s => ({
-    id: s.index,
-    context_text: s.translatedText || s.originalText
-  }));
-
-  const inputPayload = subtitles.map(sub => ({
-    id: sub.index,
-    text: sub.originalText
-  }));
-
-  const jsonUploadPayload = {
-    task: "translate_and_localize_subtitles",
-    instructions: "Dịch danh sách 'subtitles_to_translate' sang tiếng Việt cổ trang / tiên hiệp theo đúng 'glossary_dict'. Đọc 'context_history' để giữ nhất quán xưng hô đại từ. Xuất duy nhất 1 JSON array: [{\"id\": 1, \"translatedText\": \"...\"}]",
-    glossary_dict: relevantGlossary,
-    context_history: contextList,
-    subtitles_to_translate: inputPayload
-  };
-
-  if (systemPrompt && systemPrompt.trim()) {
-    jsonUploadPayload.creator_custom_prompt = systemPrompt.trim();
-  }
-
-  const userContent = JSON.stringify(jsonUploadPayload, null, 2);
+  const finalSystemPrompt = buildSystemPrompt(glossary, systemPrompt, relevantGlossary, { activePresetId, characters });
+  const userContent = buildTranslationUserPayload({ subtitles, contextSubtitles, relevantGlossary, systemPrompt });
 
   const endpoint = baseUrl.endsWith('/chat/completions')
     ? baseUrl
@@ -356,7 +436,7 @@ export async function translateBatchWithOrimise({
     temperature: 0.3
   };
 
-  const response = await fetch(endpoint, {
+  const response = await fetchOrimise(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -402,48 +482,30 @@ export async function translateBatchWithGemini({
   apiKey,
   systemPrompt,
   glossary = [],
-  model = 'gemini-2.5-flash'
+  model = 'gemini-2.5-flash',
+  activePresetId = '',
+  characters = []
 }) {
   if (!apiKey) {
     throw new Error('Chưa nhập Google Gemini API Key!');
   }
 
   const relevantGlossary = extractRelevantGlossary(subtitles, glossary);
-  const finalSystemPrompt = buildSystemPrompt(glossary, systemPrompt, relevantGlossary);
-
-  const contextList = (contextSubtitles || []).map(s => ({
-    id: s.index,
-    context_text: s.translatedText || s.originalText
-  }));
-
-  const inputPayload = subtitles.map(sub => ({
-    id: sub.index,
-    text: sub.originalText
-  }));
-
-  const jsonUploadPayload = {
-    task: "translate_and_localize_subtitles",
-    instructions: "Dịch danh sách 'subtitles_to_translate' sang tiếng Việt cổ trang / tiên hiệp theo đúng 'glossary_dict'. Đọc 'context_history' để giữ nhất quán xưng hô đại từ. Xuất duy nhất 1 JSON array: [{\"id\": 1, \"translatedText\": \"...\"}]",
-    glossary_dict: relevantGlossary,
-    context_history: contextList,
-    subtitles_to_translate: inputPayload
-  };
-
-  if (systemPrompt && systemPrompt.trim()) {
-    jsonUploadPayload.creator_custom_prompt = systemPrompt.trim();
-  }
-
-  const userContent = JSON.stringify(jsonUploadPayload, null, 2);
+  const finalSystemPrompt = buildSystemPrompt(glossary, systemPrompt, relevantGlossary, { activePresetId, characters });
+  const userContent = buildTranslationUserPayload({ subtitles, contextSubtitles, relevantGlossary, systemPrompt });
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   const requestBody = {
+    systemInstruction: {
+      parts: [{ text: finalSystemPrompt }]
+    },
     contents: [
       {
         role: 'user',
         parts: [
           {
-            text: `${finalSystemPrompt}\n\n${userContent}`
+            text: userContent
           }
         ]
       }
@@ -505,30 +567,75 @@ async function translateChunkWithResilience({
   systemPrompt,
   glossary,
   model,
+  activePresetId = '',
+  characters = [],
   retryCount = 0
 }) {
   const maxRetries = 3;
   try {
-    if (isOrimise) {
-      return await translateBatchWithOrimise({
-        subtitles: chunk,
-        contextSubtitles,
-        apiKey,
-        baseUrl,
-        systemPrompt,
-        glossary,
-        model
-      });
-    } else {
-      return await translateBatchWithGemini({
-        subtitles: chunk,
-        contextSubtitles,
-        apiKey,
-        systemPrompt,
-        glossary,
-        model
-      });
+    const resultMap = isOrimise
+      ? await translateBatchWithOrimise({
+          subtitles: chunk,
+          contextSubtitles,
+          apiKey,
+          baseUrl,
+          systemPrompt,
+          glossary,
+          model,
+          activePresetId,
+          characters
+        })
+      : await translateBatchWithGemini({
+          subtitles: chunk,
+          contextSubtitles,
+          apiKey,
+          systemPrompt,
+          glossary,
+          model,
+          activePresetId,
+          characters
+        });
+
+    // Verify all lines in chunk were translated (no skipped IDs or leftover CJK characters)
+    const missingSubs = chunk.filter(sub => {
+      const val = resultMap.get(sub.index);
+      if (!val || !val.trim()) return true;
+      return /[\u4e00-\u9fff]/.test(val);
+    });
+    if (missingSubs.length > 0 && missingSubs.length < chunk.length) {
+      try {
+        console.warn(`[Auto-Fill Missing] Phát hiện ${missingSubs.length}/${chunk.length} dòng bị AI bỏ sót hoặc còn chữ Hán, đang dịch bổ sung...`);
+        const fillMap = isOrimise
+          ? await translateBatchWithOrimise({
+              subtitles: missingSubs,
+              contextSubtitles,
+              apiKey,
+              baseUrl,
+              systemPrompt,
+              glossary,
+              model,
+              activePresetId,
+              characters
+            })
+          : await translateBatchWithGemini({
+              subtitles: missingSubs,
+              contextSubtitles,
+              apiKey,
+              systemPrompt,
+              glossary,
+              model,
+              activePresetId,
+              characters
+            });
+        fillMap.forEach((v, k) => {
+          if (v && v.trim()) resultMap.set(k, v);
+        });
+      } catch (fillErr) {
+        console.warn('[Auto-Fill Missing] Dịch bổ sung thất bại:', fillErr.message);
+      }
     }
+
+    return resultMap;
   } catch (err) {
     if (retryCount < maxRetries) {
       const delayMs = (retryCount + 1) * 1500;
@@ -544,6 +651,8 @@ async function translateChunkWithResilience({
         systemPrompt,
         glossary,
         model,
+        activePresetId,
+        characters,
         retryCount: retryCount + 1
       });
     }
@@ -564,18 +673,27 @@ async function translateChunkWithResilience({
         systemPrompt,
         glossary,
         model,
+        activePresetId,
+        characters,
         retryCount: 0
       });
 
+      const enrichedHalf1 = half1.map(s => ({
+        ...s,
+        translatedText: map1.get(s.index) || s.translatedText || ''
+      }));
+
       const map2 = await translateChunkWithResilience({
         chunk: half2,
-        contextSubtitles: half1,
+        contextSubtitles: enrichedHalf1,
         isOrimise,
         apiKey,
         baseUrl,
         systemPrompt,
         glossary,
         model,
+        activePresetId,
+        characters,
         retryCount: 0
       });
 
@@ -601,19 +719,22 @@ export async function translateSubtitlesWithThreadPool({
   systemPrompt,
   glossary,
   model,
+  activePresetId = '',
+  characters = [],
   batchSize = 60, // Optimized to 60 subtitle lines per request to slash request counts by ~60%
   concurrency = 4,
-  onProgress // (completedChunks, totalChunks, completedLines, totalLines, currentStatus) => void
+  onProgress, // (completedChunks, totalChunks, completedLines, totalLines, currentStatus) => void
+  onChunkTranslated // (chunkResultMap: Map<index, string>) => void
 }) {
 
   if (!subtitles || subtitles.length === 0) return new Map();
 
-  // 1. Break subtitles into chunks with their context lines
+  // 1. Break subtitles into chunks with their context lines (8 previous lines for stronger speaker tracking)
   const chunkObjects = [];
   for (let i = 0; i < subtitles.length; i += batchSize) {
     const chunk = subtitles.slice(i, i + batchSize);
     const contextSubtitles = i > 0
-      ? subtitles.slice(Math.max(0, i - 3), i)
+      ? subtitles.slice(Math.max(0, i - 8), i)
       : [];
 
     chunkObjects.push({
@@ -626,6 +747,7 @@ export async function translateSubtitlesWithThreadPool({
   const totalChunks = chunkObjects.length;
   let completedChunks = 0;
   const resultMap = new Map();
+  let lastFatalError = null;
 
   // 2. Worker Queue
   let chunkQueueIndex = 0;
@@ -635,23 +757,35 @@ export async function translateSubtitlesWithThreadPool({
       const currentIdx = chunkQueueIndex++;
       const { chunk, contextSubtitles } = chunkObjects[currentIdx];
 
+      // Inject any already-translated Vietnamese lines from earlier chunks for stronger pronoun/name consistency
+      const enrichedContext = (contextSubtitles || []).map(s => ({
+        ...s,
+        translatedText: resultMap.get(s.index) || s.translatedText || ''
+      }));
+
       try {
         const chunkResultMap = await translateChunkWithResilience({
           chunk,
-          contextSubtitles,
+          contextSubtitles: enrichedContext,
           isOrimise,
           apiKey,
           baseUrl,
           systemPrompt,
           glossary,
-          model
+          model,
+          activePresetId,
+          characters
         });
 
         if (chunkResultMap) {
           chunkResultMap.forEach((val, key) => resultMap.set(key, val));
+          if (chunkResultMap.size > 0 && onChunkTranslated) {
+            onChunkTranslated(chunkResultMap);
+          }
         }
       } catch (fatalErr) {
         console.error(`[Worker ${workerId}] Khối ${currentIdx + 1} không thể dịch sau nhiều lần thử:`, fatalErr);
+        if (!lastFatalError) lastFatalError = fatalErr;
       } finally {
         completedChunks++;
         if (onProgress) {
@@ -670,6 +804,255 @@ export async function translateSubtitlesWithThreadPool({
   const numWorkers = Math.min(Math.max(1, concurrency), chunkObjects.length);
   const workers = Array.from({ length: numWorkers }, (_, i) => worker(i + 1));
   await Promise.all(workers);
+
+  if (resultMap.size === 0 && lastFatalError) {
+    throw lastFatalError;
+  }
+
+  return resultMap;
+}
+
+const OCR_PROOFREAD_SYSTEM_PROMPT = `You are an expert Chinese/Multilingual Video Subtitle OCR Proofreader.
+Your job is to fix OCR recognition typos in extracted video subtitles using context, WITHOUT translating them to another language.
+
+RULES:
+1. Keep the EXACT original language (e.g. Simplified Chinese stays Simplified Chinese). DO NOT translate into Vietnamese or English.
+2. Fix visually similar character mistakes caused by video OCR (examples: 潜人 -> 潜入, 具相是 -> 真相是, 合双殿 -> 合欢殿, 巧忠 -> 巧思, 魔磨 -> 魅魔, 战吸 -> 战败, 幼精神力太强大7 -> 他的精神力太强大了, 养盘 -> 养蛊).
+3. Fix broken line-order swaps where two lines of the same sentence were reversed, remove obvious 1-char trailing garbage numbers/symbols (like trailing '7' for '了'), and restore obvious missing/cut-off trailing characters if clear from context.
+4. If a line is already correct, keep it unchanged.
+5. Output ONLY a valid JSON array with exact ids: [{"id": 1, "text": "corrected text"}]. No markdown fences or extra commentary.`;
+
+function parseOcrProofreadJSON(rawText) {
+  if (!rawText) return [];
+  const codeBlockMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  let textToParse = codeBlockMatch ? codeBlockMatch[1] : rawText;
+  const arrayMatch = textToParse.match(/\[\s*\{[\s\S]*\}\s*\]/);
+  if (arrayMatch) textToParse = arrayMatch[0];
+  try {
+    const parsed = JSON.parse(textToParse.trim());
+    const list = Array.isArray(parsed) ? parsed : (parsed.subtitles || parsed.results || parsed.data || []);
+    return list.map(item => ({
+      id: item.id !== undefined ? Number(item.id) : Number(item.index),
+      text: String(item.text || item.correctedText || item.translatedText || '').trim()
+    })).filter(item => Number.isFinite(item.id) && item.text);
+  } catch {
+    const fallback = [];
+    const re = /\{\s*["']?id["']?\s*:\s*(\d+)\s*,\s*["']?(?:text|correctedText|translatedText)["']?\s*:\s*["']([\s\S]*?)["']\s*\}/gi;
+    let m;
+    while ((m = re.exec(rawText)) !== null) {
+      fallback.push({ id: Number(m[1]), text: m[2].trim() });
+    }
+    return fallback;
+  }
+}
+
+export async function proofreadOcrSubtitlesWithAI({
+  subtitles,
+  aiProvider = 'orimise',
+  orimiseKey,
+  orimiseBaseUrl = 'https://api.orimise.com/v1',
+  geminiKey,
+  aiModel = 'gemini-2.5-flash',
+  keepTranslatedText = false,
+  onProgress
+}) {
+  if (!subtitles || subtitles.length === 0) return [];
+  const isOrimise = aiProvider === 'orimise';
+  const apiKey = isOrimise ? orimiseKey : geminiKey;
+  if (!apiKey) {
+    throw new Error(isOrimise ? 'Chưa nhập Orimise API Key trong Cấu Hình AI!' : 'Chưa nhập Gemini API Key trong Cấu Hình AI!');
+  }
+
+  const batchSize = 50;
+  const updated = subtitles.map(s => ({ ...s }));
+  const totalBatches = Math.ceil(updated.length / batchSize);
+
+  for (let b = 0; b < totalBatches; b++) {
+    const start = b * batchSize;
+    const chunk = updated.slice(start, start + batchSize);
+    const payload = chunk.map(s => ({ id: s.index, text: s.originalText }));
+    const userPrompt = `Fix OCR typos in these subtitle lines and return ONLY JSON array [{"id": ..., "text": "..."}]:\n${JSON.stringify(payload)}`;
+
+    let rawText = '';
+    if (isOrimise) {
+      const cleanUrl = (orimiseBaseUrl || 'https://api.orimise.com/v1').replace(/\/+$/, '');
+      const res = await fetchOrimise(`${cleanUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: aiModel || 'gemini-2.5-flash',
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: OCR_PROOFREAD_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Orimise API lỗi ${res.status}`);
+      }
+      const data = await res.json();
+      rawText = data?.choices?.[0]?.message?.content || '';
+    } else {
+      const cleanModel = aiModel || 'gemini-2.5-flash';
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: OCR_PROOFREAD_SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.1 }
+          })
+        }
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Gemini API lỗi ${res.status}`);
+      }
+      const data = await res.json();
+      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }
+
+    const parsed = parseOcrProofreadJSON(rawText);
+    const map = new Map(parsed.map(item => [item.id, item.text]));
+    for (let i = 0; i < chunk.length; i++) {
+      const fixed = map.get(chunk[i].index);
+      if (fixed && fixed.trim()) {
+        updated[start + i].originalText = fixed.trim();
+        if (!keepTranslatedText) {
+          updated[start + i].translatedText = fixed.trim();
+        }
+      }
+    }
+
+    onProgress?.(b + 1, totalBatches);
+  }
+
+  return updated;
+}
+
+const POLISH_VIETNAMESE_SYSTEM_PROMPT = `You are a Senior Vietnamese Dubbing & Subtitle Quality Editor.
+Your job is to polish an already-translated Vietnamese subtitle track so it is 100% pure Vietnamese, consistent, natural for TTS voiceover, and fits each line's speaking duration ("sec").
+
+RULES:
+1. REMOVE ALL FOREIGN WORDS: Replace any leftover English/Latin foreign words (e.g. Goblin -> yêu tinh, Slime -> quái nhầy, Boss -> thủ lĩnh, Skill -> kỹ năng, Valen -> Ngõa Luân, Lilliysia -> Lệ Lệ Tư Á) and any leftover Chinese characters into natural Vietnamese / Hán-Việt.
+2. FIX AWKWARD CALQUES & BROKEN PHRASES:
+   - Fix unnatural Hán-Việt calques (e.g. "lôi điện chi lực" -> "sức mạnh sấm sét", "trừ khử dị kỷ" -> "diệt trừ phe đối lập", "đồ chó nhà có tang" -> "kẻ bại trận", "khôi thành chủ lỗi" -> "luyện hóa thành chủ thành khôi lỗi").
+   - Fix truncated or hanging sentence endings (e.g. "... xem") using surrounding lines' context.
+   - Ensure Chinese titles follow [Tên + Chức danh] (Tô sư huynh) and Western titles follow [Tước vị + Tên] (Huân tước Ngõa Luân).
+3. FIT SPEAKING DURATION ("sec"): If a line is too wordy for its "sec" duration (roughly > 6 words per second), tighten it into concise, punchy spoken Vietnamese without losing meaning.
+4. CONSISTENCY: Keep character names and pronouns 100% consistent across all lines.
+5. OUTPUT ONLY a pure JSON array: [{"id": 1, "translatedText": "..."}]. Keep every "id" exact. No markdown or extra text.`;
+
+export async function polishVietnameseSubtitlesWithAI({
+  subtitles,
+  aiProvider = 'orimise',
+  orimiseKey,
+  orimiseBaseUrl = 'https://api.orimise.com/v1',
+  geminiKey,
+  aiModel = 'gemini-2.5-flash',
+  characters = [],
+  onProgress
+}) {
+  if (!subtitles || subtitles.length === 0) return new Map();
+  const isOrimise = aiProvider === 'orimise';
+  const apiKey = isOrimise ? orimiseKey : geminiKey;
+  if (!apiKey) {
+    throw new Error(isOrimise ? 'Chưa nhập Orimise API Key trong Cấu Hình AI!' : 'Chưa nhập Gemini API Key trong Cấu Hình AI!');
+  }
+
+  const charList = (characters || [])
+    .filter(c => c && c.enabled !== false && c.name)
+    .slice(0, 30)
+    .map(c => `${c.name}${c.role ? ` (${c.role})` : ''}`)
+    .join(', ');
+
+  const batchSize = 60;
+  const totalBatches = Math.ceil(subtitles.length / batchSize);
+  const resultMap = new Map();
+
+  for (let b = 0; b < totalBatches; b++) {
+    const chunk = subtitles.slice(b * batchSize, (b + 1) * batchSize);
+    const payload = chunk.map(s => {
+      const t1 = srtTimestampToSec(s.startTime);
+      const t2 = srtTimestampToSec(s.endTime);
+      const row = {
+        id: s.index,
+        zh: s.originalText || '',
+        vi: s.translatedText || ''
+      };
+      if (t1 !== null && t2 !== null && t2 > t1) {
+        row.sec = Number((t2 - t1).toFixed(1));
+      }
+      return row;
+    });
+
+    const userPrompt = JSON.stringify({
+      characters_reference: charList || undefined,
+      subtitles_to_polish: payload
+    });
+
+    let rawText = '';
+    if (isOrimise) {
+      const cleanUrl = (orimiseBaseUrl || 'https://api.orimise.com/v1').replace(/\/+$/, '');
+      const res = await fetchOrimise(`${cleanUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: aiModel || 'gemini-2.5-flash',
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: POLISH_VIETNAMESE_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Orimise API lỗi ${res.status}`);
+      }
+      const data = await res.json();
+      rawText = data?.choices?.[0]?.message?.content || '';
+    } else {
+      const cleanModel = aiModel || 'gemini-2.5-flash';
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: POLISH_VIETNAMESE_SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+          })
+        }
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Gemini API lỗi ${res.status}`);
+      }
+      const data = await res.json();
+      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }
+
+    const parsed = parseJSONArrayFromText(rawText);
+    parsed.forEach(item => {
+      if (item.id && item.translatedText) {
+        resultMap.set(item.id, item.translatedText);
+      }
+    });
+
+    onProgress?.(b + 1, totalBatches);
+  }
 
   return resultMap;
 }

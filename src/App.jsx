@@ -7,12 +7,14 @@ import GlossaryManager from './components/GlossaryManager';
 import PronounPresetSelector from './components/PronounPresetSelector';
 import YoutuberStudio from './components/YoutuberStudio';
 import CharacterLoreStudio from './components/CharacterLoreStudio';
+import StudioEditPanel from './components/StudioEditPanel';
+import VideoOcrStudio from './components/VideoOcrStudio';
 import AISettingsModal from './components/AISettingsModal';
 import AutoGlossaryModal from './components/AutoGlossaryModal';
 
 import { DEFAULT_GLOSSARY, PRONOUN_PRESETS, SAMPLE_SRT } from './data/defaultGlossary';
 import { parseSRT, generateSRT } from './utils/srtParser';
-import { localTranslateLine, translateBatchWithGemini, translateBatchWithOrimise, translateSubtitlesWithThreadPool } from './utils/translator';
+import { localTranslateLine, translateSubtitlesWithThreadPool } from './utils/translator';
 import { extractNewGlossaryTermsWithAI } from './utils/glossaryExtractor';
 import { getFilesFromDataTransfer, processZipFile, getSmartFileName, isSubGocFile } from './utils/fileScanner';
 
@@ -84,8 +86,16 @@ export default function App() {
     return DEFAULT_GLOSSARY;
   });
 
-  // Pronoun active preset
-  const [activePresetId, setActivePresetId] = useState('ta_nguoi');
+  // Pronoun active preset (persisted across reloads)
+  const [activePresetId, setActivePresetId] = useState(
+    () => localStorage.getItem('tutien_active_preset_id') || 'ta_nguoi'
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tutien_active_preset_id', activePresetId);
+    } catch (e) {}
+  }, [activePresetId]);
 
   // AI Provider & Keys state
   const [aiProvider, setAiProvider] = useState(() => localStorage.getItem('tutien_ai_provider') || 'orimise');
@@ -716,10 +726,16 @@ export default function App() {
   };
 
   // Active File Subtitles Update Helper
-  const handleUpdateActiveSubtitles = (newSubtitles) => {
-    setFiles(files.map(f =>
-      f.id === activeFileId ? { ...f, subtitles: newSubtitles } : f
-    ));
+  const handleUpdateActiveSubtitles = (newSubtitlesOrFn) => {
+    setFiles((prevFiles) =>
+      prevFiles.map((f) => {
+        if (f.id !== activeFileId) return f;
+        const nextSubs = typeof newSubtitlesOrFn === 'function'
+          ? newSubtitlesOrFn(f.subtitles)
+          : newSubtitlesOrFn;
+        return { ...f, subtitles: nextSubs };
+      })
+    );
   };
 
   // Batch AI Translate Files in the series (supports selective file IDs or all)
@@ -758,6 +774,8 @@ export default function App() {
           systemPrompt: customPrompt,
           glossary,
           model: aiModel,
+          activePresetId,
+          characters,
           batchSize: 60, // 60 lines per request
           concurrency: concurrency,
           onProgress: (doneChunks, totalChunks, doneLines, total) => {
@@ -863,17 +881,19 @@ export default function App() {
 
     filesToExport.forEach(fileObj => {
       const srtContent = generateSRT(fileObj.subtitles, true);
-      // Clean filename for Zip structure
+      // Clean filename and follow Alex outputs/translated/<video_name>/<video_name>_vi.srt structure
       const cleanName = fileObj.name.replace(/ \/ /g, '_').replace(/[/\\?%*:|"<>]/g, '_');
-      const fileName = cleanName.endsWith('.srt') ? cleanName : `${cleanName}.srt`;
-      zip.file(fileName, srtContent);
+      const baseNoExt = cleanName.replace(/\.srt$/i, '').replace(/_(OCR_)?(ch|zh|en)$/i, '');
+      const folderName = baseNoExt || 'subtitle';
+      const fileName = /_vi$/i.test(baseNoExt) ? `${baseNoExt}.srt` : `${baseNoExt}_vi.srt`;
+      zip.file(`outputs/translated/${folderName}/${fileName}`, srtContent);
     });
 
     const blob = await zip.generateAsync({ type: 'blob' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bo_phim_srt_${filesToExport.length}tap_${Date.now()}.zip`;
+    a.download = `outputs_srt_${filesToExport.length}tap_${Date.now()}.zip`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -944,6 +964,37 @@ export default function App() {
   const activeFile = files.find(f => f.id === activeFileId);
   const totalSubtitlesCount = files.reduce((sum, f) => sum + f.subtitles.length, 0);
 
+  const handleImportSrtToEditor = (fileName, srtContent) => {
+    const parsedSubs = parseSRT(srtContent || '');
+    if (parsedSubs.length === 0) return;
+
+    const newFile = {
+      id: `ocr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      name: fileName || 'OCR_Output.srt',
+      subtitles: parsedSubs
+    };
+
+    setFiles((prev) => [...prev, newFile]);
+    setActiveFileId(newFile.id);
+    setActiveTab('editor');
+  };
+
+  const handleResetWorkspace = async () => {
+    const ok = window.confirm(
+      'Bạn có chắc muốn xóa dữ liệu dự án hiện tại (Video OCR, File SRT, Nhân Vật) để bắt đầu lại từ đầu?\n\n(API Key và Từ điển của bạn vẫn được giữ nguyên!)'
+    );
+    if (!ok) return;
+
+    try {
+      await saveProjectStateToDB({ files: [], activeFileId: null, activeTab: 'ocr' });
+    } catch {}
+    localStorage.removeItem('tutien_video_ocr_state');
+    localStorage.removeItem('tutien_character_lore');
+    localStorage.removeItem('tutien_extracted_glossary');
+    localStorage.setItem('tutien_active_tab', 'ocr');
+    window.location.reload();
+  };
+
   return (
     <div className="app-layout">
       <Header
@@ -951,13 +1002,39 @@ export default function App() {
         setActiveTab={setActiveTab}
         subtitleCount={totalSubtitlesCount}
         onOpenAISettings={() => setIsAISettingsOpen(true)}
+        onResetWorkspace={handleResetWorkspace}
         isBatchProcessing={isBatchProcessing}
         isLoreScanning={isLoreScanning}
       />
 
       <main className="main-content">
-        {/* TAB 1: SUBTITLE EDITOR & PROJECT MANAGER */}
+        {/* TAB 1: VIDEO HARDSUB OCR STUDIO */}
+        <div className="tab-pane-container" style={{ display: activeTab === 'ocr' ? 'block' : 'none' }}>
+          <VideoOcrStudio
+            onImportSrtToEditor={handleImportSrtToEditor}
+            aiProvider={aiProvider}
+            orimiseKey={orimiseKey}
+            orimiseBaseUrl={orimiseBaseUrl}
+            geminiKey={geminiKey}
+            aiModel={aiModel}
+          />
+        </div>
+
+        {/* TAB 2: SUBTITLE EDITOR & PROJECT MANAGER */}
         <div className="tab-pane-container" style={{ display: activeTab === 'editor' ? 'block' : 'none' }}>
+          <div className="workspace-banner">
+            <div className="workspace-banner-left">
+              <div className="workspace-step-pill">BƯỚC 2 • BIÊN TẬP &amp; DỊCH THUẬT SRT</div>
+              <h2>Quản Lý Đa File &amp; Dịch Phụ Đề AI Chuẩn Tu Tiên</h2>
+              <p>
+                Nạp file <code>.srt</code> / thư mục / <code>.zip</code>, dịch hàng loạt theo ngữ cảnh liền kề, đối chiếu thay đổi Đỏ/Xanh và xuất file chuẩn format.
+              </p>
+            </div>
+            <div className="workspace-banner-badges">
+              <span className="badge badge-cyan">{files.length} File đang mở</span>
+              <span className="badge badge-purple">{totalSubtitlesCount} Dòng sub</span>
+            </div>
+          </div>
           <FileListPanel
             files={files}
             activeFileId={activeFileId}
@@ -1012,6 +1089,7 @@ export default function App() {
             geminiKey={geminiKey}
             aiModel={aiModel}
             concurrency={concurrency}
+            characters={characters}
             setConcurrency={setConcurrency}
             translateBatchSize={translateBatchSize}
             setTranslateBatchSize={setTranslateBatchSize}
@@ -1027,8 +1105,20 @@ export default function App() {
           />
         </div>
 
-        {/* TAB 2: GLOSSARY MANAGER */}
+        {/* TAB 3: GLOSSARY MANAGER */}
         <div className="tab-pane-container" style={{ display: activeTab === 'glossary' ? 'block' : 'none' }}>
+          <div className="workspace-banner">
+            <div className="workspace-banner-left">
+              <div className="workspace-step-pill">BƯỚC 3 • TỪ ĐIỂN THUẬT NGỮ</div>
+              <h2>Từ Điển Tu Tiên &amp; Bảng Thuật Ngữ Bắt Buộc</h2>
+              <p>
+                Quy chuẩn tên riêng, cảnh giới, công pháp, tông môn Trung &rarr; Việt. AI ưu tiên 100% các thuật ngữ đang bật khi dịch.
+              </p>
+            </div>
+            <div className="workspace-banner-badges">
+              <span className="badge badge-green">{glossary.filter(g => g.enabled).length} Thuật ngữ đang bật</span>
+            </div>
+          </div>
           <GlossaryManager
             glossary={glossary}
             setGlossary={setGlossary}
@@ -1039,8 +1129,17 @@ export default function App() {
           />
         </div>
 
-        {/* TAB 3: PRONOUN PRESETS */}
+        {/* TAB 4: PRONOUN PRESETS */}
         <div className="tab-pane-container" style={{ display: activeTab === 'pronoun' ? 'block' : 'none' }}>
+          <div className="workspace-banner">
+            <div className="workspace-banner-left">
+              <div className="workspace-step-pill">BƯỚC 4 • QUY TẮC XƯNG HÔ</div>
+              <h2>Chuẩn Hóa Đại Từ &amp; Khẩu Khí Nhân Vật</h2>
+              <p>
+                Chọn nhanh bộ xưng hô (Ta – Ngươi, Sư tôn – Đồ nhi, Đô thị...) và áp dụng đồng bộ lên toàn bộ tập phim.
+              </p>
+            </div>
+          </div>
           <PronounPresetSelector
             activePresetId={activePresetId}
             setActivePresetId={setActivePresetId}
@@ -1051,8 +1150,26 @@ export default function App() {
           />
         </div>
 
-        {/* TAB 4: YOUTUBER STUDIO */}
+        {/* TAB 6: STUDIO EDIT (VOICE + BLUR SUB + INTRO TAG + FINAL VIDEO) */}
+        <div className="tab-pane-container" style={{ display: activeTab === 'studio' ? 'block' : 'none' }}>
+          <StudioEditPanel
+            files={files}
+            activeFile={activeFile}
+            characters={characters}
+          />
+        </div>
+
+        {/* TAB 7: YOUTUBER STUDIO */}
         <div className="tab-pane-container" style={{ display: activeTab === 'youtuber' ? 'block' : 'none' }}>
+          <div className="workspace-banner">
+            <div className="workspace-banner-left">
+              <div className="workspace-step-pill">BƯỚC 7 • XUẤT BẢN YOUTUBE</div>
+              <h2>Youtuber Studio: Tiêu Đề, Mô Tả &amp; Thumbnail AI</h2>
+              <p>
+                Tổng hợp nội dung từ phụ đề đã dịch để tạo tiêu đề thu hút, mô tả chuẩn SEO, tóm tắt cốt truyện và thiết kế Thumbnail HD.
+              </p>
+            </div>
+          </div>
           <YoutuberStudio
             files={files}
             activeFile={activeFile}
@@ -1068,9 +1185,22 @@ export default function App() {
 
         {/* TAB 5: CHARACTER LORE & INTRO TAG STUDIO */}
         <div className="tab-pane-container" style={{ display: activeTab === 'lore' ? 'block' : 'none' }}>
+          <div className="workspace-banner">
+            <div className="workspace-banner-left">
+              <div className="workspace-step-pill">BƯỚC 5 • HỒ SƠ NHÂN VẬT &amp; CHÚ THÍCH</div>
+              <h2>Nhận Diện Nhân Vật &amp; Tạo Intro Tag (.ASS / .SRT)</h2>
+              <p>
+                Trích xuất nhân vật, tông môn, cảnh giới từ phụ đề hoặc Vision AI, gắn thẻ giới thiệu tự động tại thời điểm nhân vật xuất hiện.
+              </p>
+            </div>
+            <div className="workspace-banner-badges">
+              <span className="badge badge-purple">{characters.length} Nhân vật đã lưu</span>
+            </div>
+          </div>
           <CharacterLoreStudio
             files={files}
             glossary={glossary}
+            setGlossary={setGlossary}
             aiProvider={aiProvider}
             orimiseKey={orimiseKey}
             orimiseBaseUrl={orimiseBaseUrl}

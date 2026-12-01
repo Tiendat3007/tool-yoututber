@@ -1,24 +1,49 @@
 // Orimise Official Image Generation & Reference Upload API integration
+import { fetchOrimise } from './orimiseFetch';
 
 const ORIMISE_BASE = 'https://api.orimise.com';
 
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      resolve(res.includes(',') ? res.split(',')[1] : res);
+    };
+    reader.onerror = () => reject(new Error('Không đọc được file ảnh'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
  * Upload local reference image file to Orimise (/api/images/uploads)
- * Returns temporary downloadable Orimise image_url
+ * Routed through local Express proxy to avoid browser CORS blocks.
  */
 export async function uploadReferenceImageToOrimise(file, apiKey) {
   if (!apiKey) throw new Error('Vui lòng nhập Orimise API Key trong Cấu Hình AI!');
 
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const response = await fetch(`${ORIMISE_BASE}/api/images/uploads`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: formData
-  });
+  let response;
+  try {
+    const base64Data = await fileToBase64(file);
+    response = await fetch('http://localhost:3001/api/orimise-upload-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: file.name || 'reference.png',
+        mimeType: file.type || 'image/png',
+        base64Data,
+        apiKey
+      })
+    });
+  } catch {
+    const formData = new FormData();
+    formData.append('file', file);
+    response = await fetch(`${ORIMISE_BASE}/api/images/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: formData
+    });
+  }
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
@@ -52,7 +77,7 @@ export async function generateOrimiseImage({
   if (imageUrls && imageUrls.length > 0) {
     if (onProgress) onProgress('Đang gửi task tạo ảnh Orimise kèm ảnh tham chiếu...');
 
-    const taskRes = await fetch(`${ORIMISE_BASE}/api/images/generations`, {
+    const taskRes = await fetchOrimise(`${ORIMISE_BASE}/api/images/generations`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -87,7 +112,8 @@ export async function generateOrimiseImage({
       attempts++;
 
 
-      const pollRes = await fetch(`${ORIMISE_BASE}/api/images/generations/${taskId}`, {
+      const pollRes = await fetchOrimise(`${ORIMISE_BASE}/api/images/generations/${taskId}`, {
+        method: 'GET',
         headers: {
           'Authorization': `Bearer ${apiKey}`
         }
@@ -112,7 +138,7 @@ export async function generateOrimiseImage({
   // Option 2: OpenAI-compatible Sync Flow (/v1/images/generations)
   if (onProgress) onProgress('Đang tạo ảnh qua Orimise API (v1/images/generations)...');
 
-  const syncRes = await fetch(`${ORIMISE_BASE}/v1/images/generations`, {
+  const syncRes = await fetchOrimise(`${ORIMISE_BASE}/v1/images/generations`, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${apiKey}`,

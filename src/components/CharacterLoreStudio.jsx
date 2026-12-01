@@ -1,14 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Users, Sparkles, Plus, Download, Copy, Check, Trash2, Edit3, Film, 
+import {
+  Users, Sparkles, Plus, Download, Copy, Check, Trash2, Edit3, Film,
   Layers, Clock, Shield, Search, ChevronRight, Video, ArrowRight, BookOpen, AlertCircle, UploadCloud,
   Eye, Camera, Play, CheckCircle2, Zap, History, RotateCcw, FileText, Calendar, Palette, Type, Database
 } from 'lucide-react';
 
-import { 
-  extractCharactersWithAI, 
-  generateCharacterIntroSRT, 
-  generateCharacterIntroASS, 
+import {
+  extractCharactersWithAI,
+  generateCharacterIntroSRT,
+  generateCharacterIntroASS,
   stitchAllFilesToFullMovieSRT,
   cleanAndFormatIntroTag,
   isInvalidLoreValue,
@@ -78,15 +78,16 @@ function matchVideoToFile(videoName, fileList) {
   return null;
 }
 
-export default function CharacterLoreStudio({ 
-  files = [], 
+export default function CharacterLoreStudio({
+  files = [],
   glossary = [],
+  setGlossary,
   aiProvider = 'orimise',
   orimiseKey = '',
   orimiseBaseUrl = 'https://api.orimise.com/v1',
   geminiKey = '',
   aiModel = 'gemini-2.5-flash',
-  characters = [], 
+  characters = [],
   setCharacters,
   onScanningStateChange
 }) {
@@ -102,28 +103,12 @@ export default function CharacterLoreStudio({
   const [visionVideoFile, setVisionVideoFile] = useState(null);
   const [visionIntervalSec, setVisionIntervalSec] = useState(3);
   const [visionConcurrency, setVisionConcurrency] = useState(6); // 6 parallel threads by default
-  const [visionBatchSize, setVisionBatchSize] = useState(6); // Selectable: 2, 4, 6, 8, 10, 12, 15, 20
-  const [visionModel, setVisionModel] = useState(() => localStorage.getItem('tutien_vision_model') || 'claude-haiku-4-5-20251001');
-  const [visionFlipHorizontal, setVisionFlipHorizontal] = useState(true);
+  const [visionBatchSize, setVisionBatchSize] = useState(4); // Selectable: 2, 4, 6, 8, 10, 12, 15, 20
+  const [visionModel, setVisionModel] = useState(() => localStorage.getItem('tutien_vision_model') || 'gemini-2.5-flash-lite');
 
+  const [visionFlipHorizontal, setVisionFlipHorizontal] = useState(true);
   const [visionFilterStatic, setVisionFilterStatic] = useState(true); // Smart frame differencing to eliminate redundant static frames
   const [visionFilterNonBadge, setVisionFilterNonBadge] = useState(() => localStorage.getItem('tutien_vision_filter_non_badge') !== 'false'); // 🎯 ĐỀ XUẤT 2: Smart badge detector
-  const [filterSensitivity, setFilterSensitivity] = useState(() => localStorage.getItem('tutien_vision_filter_sensitivity') || 'balanced'); // 'safe' | 'balanced' | 'aggressive'
-  const [visionScanZone, setVisionScanZone] = useState(() => localStorage.getItem('tutien_vision_scan_zone') || 'left'); // 🎯 Vùng nhận diện: all | left | right | center | bottom_center
-
-  
-  // 🎯 Interactive Visual Drag & Resize ROI Box (Thu Phóng & Kéo Thả Vùng Quét Trực Quan)
-  const [customROI, setCustomROI] = useState(() => {
-    const saved = localStorage.getItem('tutien_custom_roi');
-    return saved ? JSON.parse(saved) : { x: 2, y: 12, w: 42, h: 74 }; // percentage 0 to 100 (Default: Left Column)
-  });
-  const [showROIEditor, setShowROIEditor] = useState(true);
-  const [isDraggingROI, setIsDraggingROI] = useState(false);
-  const [isResizingROI, setIsResizingROI] = useState(null); // 'tl', 'tr', 'bl', 'br'
-  const roiDragStart = useRef({ mouseX: 0, mouseY: 0, startROI: { ...customROI } });
-  const roiContainerRef = useRef(null);
-  const [sampleVideoFrame, setSampleVideoFrame] = useState(null);
-
   const [visionUseSRTContext, setVisionUseSRTContext] = useState(true); // 🧠 Feed selected SRT subtitles context into Vision AI
   const [isVisionScanning, setIsVisionScanning] = useState(false);
   const [visionProgress, setVisionProgress] = useState(null);
@@ -131,101 +116,6 @@ export default function CharacterLoreStudio({
   const [visionDetectedChars, setVisionDetectedChars] = useState([]);
   const visionInputRef = useRef(null);
   const [batchShiftSeconds, setBatchShiftSeconds] = useState(-2); // Default lead-in offset of -2.0s to sync tags with video appearance
-
-  // Extract a preview frame from the uploaded video for the interactive ROI overlay
-  useEffect(() => {
-    if (!visionVideoFile) {
-      setSampleVideoFrame(null);
-      return;
-    }
-    const video = document.createElement('video');
-    video.preload = 'auto';
-    video.muted = true;
-    video.playsInline = true;
-    const url = URL.createObjectURL(visionVideoFile);
-    video.src = url;
-    video.onloadeddata = () => {
-      video.currentTime = Math.min(8, (video.duration || 10) / 2);
-    };
-    video.onseeked = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 360;
-      const ctx = canvas.getContext('2d');
-      if (visionFlipHorizontal) {
-        ctx.translate(canvas.width, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(video, 0, 0, 640, 360);
-      setSampleVideoFrame(canvas.toDataURL('image/jpeg', 0.65));
-      URL.revokeObjectURL(url);
-    };
-  }, [visionVideoFile, visionFlipHorizontal]);
-
-  // Handle Interactive Mouse Drag and Resize for ROI Box
-  useEffect(() => {
-    const handleMouseMove = (e) => {
-      if (!isDraggingROI && !isResizingROI) return;
-      if (!roiContainerRef.current) return;
-      const rect = roiContainerRef.current.getBoundingClientRect();
-      const { mouseX, mouseY, startROI } = roiDragStart.current;
-      const deltaXPercent = ((e.clientX - mouseX) / rect.width) * 100;
-      const deltaYPercent = ((e.clientY - mouseY) / rect.height) * 100;
-
-      let newROI = { ...startROI };
-
-      if (isDraggingROI) {
-        newROI.x = Math.max(0, Math.min(100 - startROI.w, startROI.x + deltaXPercent));
-        newROI.y = Math.max(0, Math.min(100 - startROI.h, startROI.y + deltaYPercent));
-      } else if (isResizingROI === 'br') {
-        newROI.w = Math.max(8, Math.min(100 - startROI.x, startROI.w + deltaXPercent));
-        newROI.h = Math.max(8, Math.min(100 - startROI.y, startROI.h + deltaYPercent));
-      } else if (isResizingROI === 'bl') {
-        const newX = Math.max(0, Math.min(startROI.x + startROI.w - 8, startROI.x + deltaXPercent));
-        newROI.w = startROI.w + (startROI.x - newX);
-        newROI.x = newX;
-        newROI.h = Math.max(8, Math.min(100 - startROI.y, startROI.h + deltaYPercent));
-      } else if (isResizingROI === 'tr') {
-        const newY = Math.max(0, Math.min(startROI.y + startROI.h - 8, startROI.y + deltaYPercent));
-        newROI.h = startROI.h + (startROI.y - newY);
-        newROI.y = newY;
-        newROI.w = Math.max(8, Math.min(100 - startROI.x, startROI.w + deltaXPercent));
-      } else if (isResizingROI === 'tl') {
-        const newX = Math.max(0, Math.min(startROI.x + startROI.w - 8, startROI.x + deltaXPercent));
-        const newY = Math.max(0, Math.min(startROI.y + startROI.h - 8, startROI.y + deltaYPercent));
-        newROI.w = startROI.w + (startROI.x - newX);
-        newROI.x = newX;
-        newROI.h = startROI.h + (startROI.y - newY);
-        newROI.y = newY;
-      }
-
-      newROI = {
-        x: Math.round(newROI.x * 10) / 10,
-        y: Math.round(newROI.y * 10) / 10,
-        w: Math.round(newROI.w * 10) / 10,
-        h: Math.round(newROI.h * 10) / 10
-      };
-
-      setCustomROI(newROI);
-      localStorage.setItem('tutien_custom_roi', JSON.stringify(newROI));
-    };
-
-    const handleMouseUp = () => {
-      setIsDraggingROI(false);
-      setIsResizingROI(null);
-    };
-
-    if (isDraggingROI || isResizingROI) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    }
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [isDraggingROI, isResizingROI]);
-
-
 
 
 
@@ -277,12 +167,78 @@ export default function CharacterLoreStudio({
       }));
       try {
         localStorage.setItem('tutien_scan_history_sessions', JSON.stringify(compact));
-      } catch (err) {}
+      } catch (err) { }
     }
   }, [scanHistory]);
 
   // MySQL Persistence & Auto-Sync
   const [isMySQLSyncing, setIsMySQLSyncing] = useState(false);
+  const [isMySQLConnected, setIsMySQLConnected] = useState(false);
+  const [isLoadingTab1Video, setIsLoadingTab1Video] = useState(false);
+
+  useEffect(() => {
+    checkMySQLHealth().then((ok) => setIsMySQLConnected(Boolean(ok))).catch(() => setIsMySQLConnected(false));
+  }, []);
+
+  // Load latest video from Tab 1 (Video OCR Studio) into Tab 5 Vision Scanner
+  const handleLoadVideoFromTab1 = async () => {
+    try {
+      const raw = localStorage.getItem('tutien_video_ocr_state');
+      const saved = raw ? JSON.parse(raw) : {};
+      const streamUrl = saved.previewStreamUrl
+        || (saved.preparedLocalPath ? `http://localhost:3001/api/video/stream?path=${encodeURIComponent(saved.preparedLocalPath)}` : '');
+      if (!streamUrl) {
+        alert('Chưa có video nào đang mở ở Tab 1 (OCR Video). Hãy chọn hoặc tải video ở Tab 1 trước!');
+        return;
+      }
+      setIsLoadingTab1Video(true);
+      const res = await fetch(streamUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const rawName = saved.preparedProjectName || saved.projectName || 'video_tab1';
+      const fileName = rawName.endsWith('.mp4') ? rawName : `${rawName}.mp4`;
+      const fileObj = new File([blob], fileName, { type: blob.type || 'video/mp4' });
+      setVisionVideoFile(fileObj);
+      setScanProgress(`✅ Đã nạp video "${fileName}" từ Tab 1 sẵn sàng quét thị giác!`);
+      setTimeout(() => setScanProgress(''), 4000);
+    } catch (err) {
+      alert(`Không nạp được video từ Tab 1: ${err.message}`);
+    } finally {
+      setIsLoadingTab1Video(false);
+    }
+  };
+
+  // Push character/sect names from Tab 5 into Tab 3 Glossary
+  const handlePushCharactersToGlossary = () => {
+    if (!setGlossary) return;
+    const candidates = characters.filter(c => c.enabled !== false && c.name && (c.originalName || /[\u4e00-\u9fff]/.test(c.name)));
+    if (candidates.length === 0) {
+      alert('Chưa có nhân vật nào có đủ tên gốc tiếng Trung & tên tiếng Việt để đẩy sang Từ Điển.');
+      return;
+    }
+    let addedCount = 0;
+    setGlossary(prev => {
+      const existingOrig = new Set(prev.map(g => (g.original || '').trim().toLowerCase()));
+      const additions = [];
+      for (const c of candidates) {
+        const orig = (c.originalName || '').trim();
+        const trans = (c.name || '').trim();
+        if (!orig || !trans || orig === trans || existingOrig.has(orig.toLowerCase())) continue;
+        existingOrig.add(orig.toLowerCase());
+        additions.push({
+          id: `lore_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          original: orig,
+          translated: trans,
+          category: c.type === 'sect' ? 'Tông môn' : 'Nhân vật',
+          enabled: true
+        });
+      }
+      addedCount = additions.length;
+      return additions.length > 0 ? [...additions, ...prev] : prev;
+    });
+    setScanProgress(addedCount > 0 ? `✅ Đã đẩy ${addedCount} tên nhân vật/tông môn sang Từ Điển (Tab 3)!` : 'ℹ️ Tất cả tên nhân vật đã có sẵn trong Từ Điển.');
+    setTimeout(() => setScanProgress(''), 4000);
+  };
 
   // Sync to MySQL
   const handleSaveToMySQL = async () => {
@@ -321,8 +277,8 @@ export default function CharacterLoreStudio({
 
 
   // Effective target files for scanning and stitching
-  const effectiveTargetFiles = selectedFileIds.length > 0 
-    ? files.filter(f => selectedFileIds.includes(f.id)) 
+  const effectiveTargetFiles = selectedFileIds.length > 0
+    ? files.filter(f => selectedFileIds.includes(f.id))
     : (fileSearchQuery ? filteredFiles : files);
 
 
@@ -377,8 +333,8 @@ export default function CharacterLoreStudio({
       if (extracted.length === 0) {
         alert('Không tìm thấy nhân vật nào nổi bật trong các file phụ đề.');
       } else {
-        const movieLabel = effectiveTargetFiles.length === 1 
-          ? effectiveTargetFiles[0].name 
+        const movieLabel = effectiveTargetFiles.length === 1
+          ? effectiveTargetFiles[0].name
           : `${effectiveTargetFiles.length}_Tap_SRT`;
         const extractedWithMovie = extracted.map(c => ({
           ...c,
@@ -576,8 +532,6 @@ export default function CharacterLoreStudio({
         flipHorizontal: Boolean(visionFlipHorizontal),
         filterStaticFrames: Boolean(visionFilterStatic),
         filterNonBadgeFrames: Boolean(visionFilterNonBadge),
-        filterSensitivity: filterSensitivity,
-        customROI: customROI,
         onProgress: (p) => {
           const filterNote = p.filteredCount ? ` • ⚡ Đã lọc ${p.filteredCount} khung hình không có bảng tên` : '';
           setVisionProgress({
@@ -587,7 +541,6 @@ export default function CharacterLoreStudio({
           });
         }
       });
-
 
 
       if (frames.length === 0) {
@@ -604,10 +557,10 @@ export default function CharacterLoreStudio({
 
       const srtNote = srtSubtitlesToPass.length > 0 ? ` + 🧠 Nạp ${srtSubtitlesToPass.length} dòng SRT` : '';
 
-      setVisionProgress({ 
-        phase: 'ai_scanning', 
-        percent: 0, 
-        message: `Bắt đầu phân tích ${frames.length} khung hình tối ưu (${totalEstimatedReqs} requests, gom ${effectiveBatchSize} ảnh/request, ${visionConcurrency} luồng song song${srtNote})...` 
+      setVisionProgress({
+        phase: 'ai_scanning',
+        percent: 0,
+        message: `Bắt đầu phân tích ${frames.length} khung hình tối ưu (${totalEstimatedReqs} requests, gom ${effectiveBatchSize} ảnh/request, ${visionConcurrency} luồng song song${srtNote})...`
       });
 
       const detected = await scanVideoFramesWithVisionAI({
@@ -619,7 +572,6 @@ export default function CharacterLoreStudio({
         model: visionModel || 'gemini-2.5-flash-lite',
         batchSize: effectiveBatchSize, // User configurable: 12, 15, 20, 30, 40, 50, 60
         concurrency: Number(visionConcurrency) || 6,
-        customROI: customROI,
         srtSubtitles: srtSubtitlesToPass,
         glossary: glossary || [],
         onProgress: (p) => {
@@ -633,8 +585,6 @@ export default function CharacterLoreStudio({
           }
         }
       });
-
-
 
 
 
@@ -738,7 +688,7 @@ export default function CharacterLoreStudio({
       setScanHistory([]);
       try {
         localStorage.removeItem('tutien_scan_history_sessions');
-      } catch (e) {}
+      } catch (e) { }
     }
   };
 
@@ -959,7 +909,7 @@ export default function CharacterLoreStudio({
         (c.sect && c.sect.toLowerCase().includes(searchQuery.toLowerCase())) ||
         (c.realm && c.realm.toLowerCase().includes(searchQuery.toLowerCase())) ||
         (c.role && c.role.toLowerCase().includes(searchQuery.toLowerCase()));
-      
+
       if (filterRole === 'all') return matchesSearch;
       if (filterRole === 'character') return matchesSearch && (c.type === 'character' || !c.type);
       if (filterRole === 'weapon') return matchesSearch && (c.type === 'weapon');
@@ -1097,50 +1047,69 @@ export default function CharacterLoreStudio({
             </select>
           </div>
 
-          <button
-            className="btn btn-secondary btn-sm flex-center gap-1"
-            onClick={handleCopyLoreForYouTube}
-            title="Copy toàn bộ danh sách nhân vật để đăng YouTube Community hoặc Mô Tả Video"
-          >
-            {copiedText ? <Check size={14} className="text-green" /> : <Copy size={14} />}
-            <span>{copiedText ? 'Đã Copy!' : 'Copy Cho YouTube'}</span>
-          </button>
+          {characters.length > 0 && (
+            <>
+              <button
+                className="btn btn-secondary btn-sm flex-center gap-1"
+                onClick={handleCopyLoreForYouTube}
+                title="Copy toàn bộ danh sách nhân vật để đăng YouTube Community hoặc Mô Tả Video"
+              >
+                {copiedText ? <Check size={14} className="text-green" /> : <Copy size={14} />}
+                <span>{copiedText ? 'Đã Copy!' : 'Copy Cho YouTube'}</span>
+              </button>
 
-          <button
-            className="btn btn-secondary btn-sm flex-center gap-1 text-green font-bold"
-            onClick={handleSaveToMySQL}
-            disabled={isMySQLSyncing}
-            title="Lưu toàn bộ hồ sơ nhân vật vào Cơ Sở Dữ Liệu MySQL (tutien_srt_tool)"
-          >
-            <Database size={14} className={isMySQLSyncing ? 'spinner' : 'text-green'} />
-            <span>{isMySQLSyncing ? 'Đang Lưu...' : '💾 Lưu Vào MySQL'}</span>
-          </button>
+              {setGlossary && (
+                <button
+                  className="btn btn-secondary btn-sm flex-center gap-1 text-purple font-bold"
+                  onClick={handlePushCharactersToGlossary}
+                  title="Đẩy danh sách tên nhân vật/tông môn từ Tab 5 sang Từ Điển (Tab 3) để khóa cứng khi dịch"
+                >
+                  <BookOpen size={14} className="text-purple" />
+                  <span>📥 Đẩy Sang Từ Điển (Tab 3)</span>
+                </button>
+              )}
 
-          <button
-            className="btn btn-secondary btn-sm flex-center gap-1 text-cyan font-bold"
-            onClick={handleLoadFromMySQL}
-            disabled={isMySQLSyncing}
-            title="Tải lại toàn bộ danh sách nhân vật đã lưu từ MySQL"
-          >
-            <Database size={14} className={isMySQLSyncing ? 'spinner' : 'text-cyan'} />
-            <span>📥 Tải Từ MySQL</span>
-          </button>
+              <button
+                className="btn btn-cyan btn-sm font-bold flex-center gap-1"
+                onClick={() => handleExportIntroSRT(true)}
+                title="Xuất file SRT chứa các thẻ giới thiệu nhân vật khớp dòng thời gian video MP4 dài"
+              >
+                <Download size={14} /> Xuất Chú Thích (.SRT - Theo Video MP4)
+              </button>
 
-          <button
-            className="btn btn-cyan btn-sm font-bold flex-center gap-1"
-            onClick={() => handleExportIntroSRT(true)}
-            title="Xuất file SRT chứa các thẻ giới thiệu nhân vật khớp dòng thời gian video MP4 dài"
-          >
-            <Download size={14} /> Xuất Chú Thích (.SRT - Theo Video MP4)
-          </button>
+              <button
+                className="btn btn-green-glow btn-sm font-bold flex-center gap-1"
+                onClick={() => handleExportIntroASS(true)}
+                title="Xuất file .ASS có sẵn hiệu ứng font chữ cổ trang phát sáng viền đen khớp dòng thời gian video MP4"
+              >
+                <Download size={14} /> Xuất Chú Thích (.ASS - Theo Video MP4)
+              </button>
+            </>
+          )}
 
-          <button
-            className="btn btn-green-glow btn-sm font-bold flex-center gap-1"
-            onClick={() => handleExportIntroASS(true)}
-            title="Xuất file .ASS có sẵn hiệu ứng font chữ cổ trang phát sáng viền đen khớp dòng thời gian video MP4"
-          >
-            <Download size={14} /> Xuất Chú Thích (.ASS - Theo Video MP4)
-          </button>
+          {isMySQLConnected && (
+            <>
+              <button
+                className="btn btn-secondary btn-sm flex-center gap-1 text-green font-bold"
+                onClick={handleSaveToMySQL}
+                disabled={isMySQLSyncing}
+                title="Lưu toàn bộ hồ sơ nhân vật vào Cơ Sở Dữ Liệu MySQL (tutien_srt_tool)"
+              >
+                <Database size={14} className={isMySQLSyncing ? 'spinner' : 'text-green'} />
+                <span>{isMySQLSyncing ? 'Đang Lưu...' : '💾 Lưu Vào MySQL'}</span>
+              </button>
+
+              <button
+                className="btn btn-secondary btn-sm flex-center gap-1 text-cyan font-bold"
+                onClick={handleLoadFromMySQL}
+                disabled={isMySQLSyncing}
+                title="Tải lại toàn bộ danh sách nhân vật đã lưu từ MySQL"
+              >
+                <Database size={14} className={isMySQLSyncing ? 'spinner' : 'text-cyan'} />
+                <span>📥 Tải Từ MySQL</span>
+              </button>
+            </>
+          )}
 
         </div>
 
@@ -1150,8 +1119,10 @@ export default function CharacterLoreStudio({
       {/* TAB 1: CHARACTER CARDS GRID */}
       <div className="subtab-pane-characters" style={{ display: activeTabSub === 'characters' ? 'block' : 'none' }}>
         <div className="character-tab-content">
-          {/* Format Template Selector Bar */}
-          <div className="format-template-bar card-panel p-3 mb-3 flex-between" style={{ background: 'rgba(6, 182, 212, 0.05)', border: '1px solid rgba(6, 182, 212, 0.25)', flexWrap: 'wrap', gap: '12px' }}>
+          {characters.length > 0 && (
+            <>
+              {/* Format Template Selector Bar */}
+              <div className="format-template-bar card-panel p-3 mb-3 flex-between" style={{ background: 'rgba(6, 182, 212, 0.05)', border: '1px solid rgba(6, 182, 212, 0.25)', flexWrap: 'wrap', gap: '12px' }}>
             <div className="flex-center gap-2" style={{ flexWrap: 'wrap' }}>
               <div className="flex-center gap-1 text-sm font-bold text-cyan">
                 <Palette size={16} />
@@ -1243,6 +1214,8 @@ export default function CharacterLoreStudio({
               💡 Giúp thẻ hiện lên khớp 100% ngay từ giây đầu tiên bảng tên xuất hiện trên phim
             </span>
           </div>
+            </>
+          )}
 
           {/* Movie Profiles Bar (Each movie has its own isolated character list) */}
           <div className="movie-profiles-bar card-panel p-2 mb-3 flex-between" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', flexWrap: 'wrap', gap: '8px' }}>
@@ -1474,18 +1447,18 @@ export default function CharacterLoreStudio({
           </div>
 
           {/* Video Drop / File Selection Zone */}
-          <div 
+          <div
             className={`video-detection-bar card-panel p-4 mb-3 ${isDraggingVideo ? 'drag-over' : ''}`}
-            style={{ 
+            style={{
               border: '2px dashed rgba(16, 185, 129, 0.4)',
               background: 'rgba(16, 185, 129, 0.05)',
               borderRadius: '12px'
             }}
             onDragOver={(e) => { e.preventDefault(); setIsDraggingVideo(true); }}
             onDragLeave={() => setIsDraggingVideo(false)}
-            onDrop={(e) => { 
-              e.preventDefault(); 
-              setIsDraggingVideo(false); 
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingVideo(false);
               const rawFiles = Array.from(e.dataTransfer?.files || []);
               const video = rawFiles.find(f => f.type.startsWith('video/') || /\.(mp4|mkv|avi|mov|webm|flv|ts|m4v)$/i.test(f.name));
               if (video) setVisionVideoFile(video);
@@ -1501,8 +1474,8 @@ export default function CharacterLoreStudio({
                     {visionVideoFile ? `🎬 Đã nạp: ${visionVideoFile.name}` : 'Kéo Thả Video MP4 Cần Quét Hoặc Chọn Từ Máy Tính'}
                   </h4>
                   <p className="text-xs text-muted mt-1">
-                    {visionVideoFile 
-                      ? `Dung lượng: ${(visionVideoFile.size / (1024 * 1024)).toFixed(1)} MB (Đọc trực tiếp trong trình duyệt, không tốn băng thông upload)` 
+                    {visionVideoFile
+                      ? `Dung lượng: ${(visionVideoFile.size / (1024 * 1024)).toFixed(1)} MB (Đọc trực tiếp trong trình duyệt, không tốn băng thông upload)`
                       : 'Hỗ trợ các định dạng .MP4, .MKV, .AVI, .MOV...'}
                   </p>
                 </div>
@@ -1523,6 +1496,14 @@ export default function CharacterLoreStudio({
                   onClick={() => visionInputRef.current?.click()}
                 >
                   <UploadCloud size={16} /> {visionVideoFile ? 'Đổi Video Khác' : 'Chọn File Video MP4'}
+                </button>
+                <button
+                  className="btn btn-cyan flex-center gap-1 font-bold"
+                  onClick={handleLoadVideoFromTab1}
+                  disabled={isLoadingTab1Video}
+                  title="Lấy nhanh video vừa tải/mở ở Tab 1 (OCR Video) sang để quét thị giác"
+                >
+                  <Film size={16} /> {isLoadingTab1Video ? 'Đang nạp...' : '🎬 Nạp Video Từ Tab 1'}
                 </button>
               </div>
             </div>
@@ -1548,28 +1529,10 @@ export default function CharacterLoreStudio({
                     </select>
                   </div>
 
-                  {/* 🎯 Vùng Nhận Diện Bảng Tên (ROI Zone Selector) */}
-                  <div className="flex-center gap-1 text-sm font-bold" style={{ background: 'rgba(59, 130, 246, 0.1)', padding: '6px 12px', borderRadius: '6px', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-                    <Shield size={15} className="text-blue" />
-                    <span>Vùng Nhận Diện Thẻ:</span>
-                    <select
-                      value={visionScanZone}
-                      onChange={(e) => {
-                        setVisionScanZone(e.target.value);
-                        localStorage.setItem('tutien_vision_scan_zone', e.target.value);
-                      }}
-                      className="input-field select-field input-xs font-bold text-cyan"
-                      style={{ background: 'rgba(0,0,0,0.5)', width: 'auto' }}
-                      title="Chọn vùng xuất hiện bảng tên nhân vật trên màn hình để AI tập trung soi kỹ và loại bỏ 100% chữ rác ở các vùng khác"
-                    >
-                      <option value="all">🌟 Toàn Màn Hình (Tự Động Bỏ Dải Sub Đáy)</option>
-                      <option value="left">👈 Cột Trái (⭐ Khuyên Dùng - 85% Phim 3D)</option>
-                      <option value="right">👉 Cột Phải (Phía Phải Màn Hình)</option>
-                      <option value="center">🎯 Chính Giữa (Bảng Tên Lớn / Tông Môn)</option>
-                      <option value="bottom_center">⬇️ Giữa Dưới (Trên Dòng Sub)</option>
-                    </select>
+                  <div className="flex-center gap-1 text-sm text-green font-bold" style={{ background: 'rgba(16, 185, 129, 0.1)', padding: '6px 12px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.2)' }}>
+                    <Layers size={15} />
+                    <span>Quét Toàn Bộ 100% Video</span>
                   </div>
-
 
                   <div className="flex-center gap-1 text-sm font-bold" style={{ background: 'rgba(6, 182, 212, 0.1)', padding: '6px 12px', borderRadius: '6px', border: '1px solid rgba(6, 182, 212, 0.3)' }}>
                     <Sparkles size={15} className="text-cyan" />
@@ -1613,12 +1576,12 @@ export default function CharacterLoreStudio({
 
 
 
-                  <label 
+                  <label
                     className="flex-center gap-2 text-sm font-bold cursor-pointer"
-                    style={{ 
-                      background: visionFlipHorizontal ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)', 
-                      padding: '6px 12px', 
-                      borderRadius: '6px', 
+                    style={{
+                      background: visionFlipHorizontal ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
                       border: visionFlipHorizontal ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.1)',
                       color: visionFlipHorizontal ? '#10b981' : 'inherit'
                     }}
@@ -1633,12 +1596,12 @@ export default function CharacterLoreStudio({
                     <span>🔄 Tự Động Lật Gương (Video Re-up)</span>
                   </label>
 
-                  <label 
+                  <label
                     className="flex-center gap-2 text-sm font-bold cursor-pointer"
-                    style={{ 
-                      background: visionFilterStatic ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255,255,255,0.05)', 
-                      padding: '6px 12px', 
-                      borderRadius: '6px', 
+                    style={{
+                      background: visionFilterStatic ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255,255,255,0.05)',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
                       border: visionFilterStatic ? '1px solid #a855f7' : '1px solid rgba(255,255,255,0.1)',
                       color: visionFilterStatic ? '#c084fc' : 'inherit'
                     }}
@@ -1653,57 +1616,37 @@ export default function CharacterLoreStudio({
                     <span>⚡ Lọc Cảnh Tĩnh</span>
                   </label>
 
-                  {/* 🎯 ĐỀ XUẤT 2: Graphic Badge Detector Checkbox & Sensitivity */}
-                  <div className="flex-center gap-2" style={{ flexWrap: 'wrap' }}>
-                    <label 
-                      className="flex-center gap-2 text-sm font-bold cursor-pointer"
-                      style={{ 
-                        background: visionFilterNonBadge ? 'rgba(234, 179, 8, 0.2)' : 'rgba(255,255,255,0.05)', 
-                        padding: '6px 12px', 
-                        borderRadius: '6px', 
-                        border: visionFilterNonBadge ? '1px solid #eab308' : '1px solid rgba(255,255,255,0.1)',
-                        color: visionFilterNonBadge ? '#facc15' : 'inherit'
-                      }}
-                      title="Canvas tự động quét mật độ nét chữ & viền đồ họa trong khung để loại bỏ 70-85% khung hình cảnh trơn không có bảng tên"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={visionFilterNonBadge}
-                        onChange={(e) => {
-                          setVisionFilterNonBadge(e.target.checked);
-                          localStorage.setItem('tutien_vision_filter_non_badge', String(e.target.checked));
-                        }}
-                        className="custom-checkbox"
-                      />
-                      <span>🎯 Lọc Bỏ Cảnh Không Có Bảng Tên</span>
-                    </label>
-
-                    {visionFilterNonBadge && (
-                      <select
-                        value={filterSensitivity}
-                        onChange={(e) => {
-                          setFilterSensitivity(e.target.value);
-                          localStorage.setItem('tutien_vision_filter_sensitivity', e.target.value);
-                        }}
-                        className="input-field select-field input-xs font-bold"
-                        style={{ color: '#eab308', background: 'rgba(0,0,0,0.5)', width: 'auto' }}
-                        title="Mức độ lọc khung hình cảnh trơn"
-                      >
-                        <option value="aggressive">🚀 Lọc Siêu Mạnh (Lọc 80-85% Cảnh Trơn)</option>
-                        <option value="balanced">🎯 Chuẩn Cân Bằng (⭐ Khuyên Dùng - Lọc 70-75%)</option>
-                        <option value="safe">🛡️ An Toàn / Nhẹ (Lọc 50-60%)</option>
-                      </select>
-                    )}
-                  </div>
-
-
-
-                  <label 
+                  {/* 🎯 ĐỀ XUẤT 2: Graphic Badge Detector Checkbox */}
+                  <label
                     className="flex-center gap-2 text-sm font-bold cursor-pointer"
-                    style={{ 
-                      background: visionUseSRTContext ? 'rgba(6, 182, 212, 0.2)' : 'rgba(255,255,255,0.05)', 
-                      padding: '6px 12px', 
-                      borderRadius: '6px', 
+                    style={{
+                      background: visionFilterNonBadge ? 'rgba(234, 179, 8, 0.2)' : 'rgba(255,255,255,0.05)',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: visionFilterNonBadge ? '1px solid #eab308' : '1px solid rgba(255,255,255,0.1)',
+                      color: visionFilterNonBadge ? '#facc15' : 'inherit'
+                    }}
+                    title="Canvas tự động dò viền đồ họa & thư pháp để loại bỏ 70% khung hình cảnh trơn không có bảng tên (Tiết kiệm 70% requests & 0 token)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={visionFilterNonBadge}
+                      onChange={(e) => {
+                        setVisionFilterNonBadge(e.target.checked);
+                        localStorage.setItem('tutien_vision_filter_non_badge', String(e.target.checked));
+                      }}
+                      className="custom-checkbox"
+                    />
+                    <span>🎯 Lọc Bỏ Cảnh Không Có Bảng Tên (Giảm 70% Reqs)</span>
+                  </label>
+
+
+                  <label
+                    className="flex-center gap-2 text-sm font-bold cursor-pointer"
+                    style={{
+                      background: visionUseSRTContext ? 'rgba(6, 182, 212, 0.2)' : 'rgba(255,255,255,0.05)',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
                       border: visionUseSRTContext ? '1px solid #06b6d4' : '1px solid rgba(255,255,255,0.1)',
                       color: visionUseSRTContext ? '#67e8f9' : 'inherit'
                     }}
@@ -1754,303 +1697,7 @@ export default function CharacterLoreStudio({
                 </button>
               </div>
             )}
-
-            {/* 🎯 BỘ ĐIỀU CHỈNH & KÉO THẢ THU PHÓNG VÙNG QUÉT TRỰC QUAN (INTERACTIVE VISUAL ROI EDITOR) */}
-            {visionVideoFile && (
-              <div className="roi-visual-editor-container mt-4 pt-3 border-top" style={{ background: 'rgba(0,0,0,0.3)', padding: '16px', borderRadius: '10px', border: '1px solid rgba(6, 182, 212, 0.25)' }}>
-                <div className="flex-between mb-3" style={{ flexWrap: 'wrap', gap: '10px' }}>
-                  <div className="flex-center gap-2">
-                    <Shield size={18} className="text-cyan" />
-                    <strong className="text-cyan font-bold" style={{ fontSize: '15px' }}>
-                      🎯 Điều Chỉnh Vùng Nhận Diện Bảng Tên (Kéo Thả & Thu Phóng Tùy Ý)
-                    </strong>
-                    <span className="badge badge-primary font-mono text-xs">
-                      X: {customROI.x}% | Y: {customROI.y}% | Rộng: {customROI.w}% | Cao: {customROI.h}%
-                    </span>
-                  </div>
-
-                  {/* Preset Buttons */}
-                  <div className="flex-center gap-1" style={{ flexWrap: 'wrap' }}>
-                    <span className="text-xs text-muted font-bold mr-1">Vùng mẫu:</span>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary font-bold"
-                      style={{ background: customROI.x <= 5 && customROI.w < 50 ? 'rgba(6, 182, 212, 0.3)' : undefined, borderColor: customROI.x <= 5 && customROI.w < 50 ? '#06b6d4' : undefined }}
-                      onClick={() => setCustomROI({ x: 2, y: 12, w: 42, h: 74 })}
-                      title="Phù hợp 85% phim 3D (Bảng tên xuất hiện ở cột bên trái)"
-                    >
-                      👈 Cột Trái (Phim 3D)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary font-bold"
-                      style={{ background: customROI.x >= 15 && customROI.x <= 25 && customROI.w >= 55 ? 'rgba(6, 182, 212, 0.3)' : undefined, borderColor: customROI.x >= 15 && customROI.x <= 25 && customROI.w >= 55 ? '#06b6d4' : undefined }}
-                      onClick={() => setCustomROI({ x: 20, y: 22, w: 60, h: 62 })}
-                      title="Phù hợp bảng tên môn phái/thánh địa to ở chính giữa"
-                    >
-                      🎯 Chính Giữa
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary font-bold"
-                      style={{ background: customROI.x >= 50 ? 'rgba(6, 182, 212, 0.3)' : undefined, borderColor: customROI.x >= 50 ? '#06b6d4' : undefined }}
-                      onClick={() => setCustomROI({ x: 56, y: 12, w: 42, h: 74 })}
-                      title="Bảng tên ở cột bên phải"
-                    >
-                      👉 Cột Phải
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary font-bold"
-                      onClick={() => setCustomROI({ x: 15, y: 45, w: 70, h: 42 })}
-                      title="Bảng tên nằm ở nửa dưới nhưng trên dòng phụ đề"
-                    >
-                      ⬇️ Giữa Dưới
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-secondary font-bold"
-                      onClick={() => setCustomROI({ x: 2, y: 5, w: 96, h: 82 })}
-                      title="Quét toàn bộ khung hình nhưng tự động trừ dòng sub đáy"
-                    >
-                      🌟 Toàn Màn Hình
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline text-muted"
-                      onClick={() => setShowROIEditor(!showROIEditor)}
-                    >
-                      {showROIEditor ? 'Thu Gọn 🔼' : 'Mở Rộng 🔽'}
-                    </button>
-                  </div>
-                </div>
-
-                {showROIEditor && (
-                  <div>
-                    {/* Interactive Frame Canvas Preview with Drag & Resize Box */}
-                    <div
-                      ref={roiContainerRef}
-                      style={{
-                        position: 'relative',
-                        width: '100%',
-                        maxWidth: '720px',
-                        aspectRatio: '16 / 9',
-                        margin: '0 auto',
-                        background: sampleVideoFrame ? `url(${sampleVideoFrame}) center/cover no-repeat` : '#0f172a',
-                        borderRadius: '8px',
-                        border: '2px solid rgba(255,255,255,0.15)',
-                        overflow: 'hidden',
-                        userSelect: 'none',
-                        boxShadow: '0 4px 20px rgba(0,0,0,0.6)'
-                      }}
-                    >
-                      {/* Subtitle Zone Dimming Mask at Bottom (Indicator) */}
-                      <div
-                        style={{
-                          position: 'absolute',
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          height: '13%',
-                          background: 'rgba(239, 68, 68, 0.25)',
-                          borderTop: '1px dashed #ef4444',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: '#fca5a5',
-                          fontSize: '11px',
-                          fontWeight: 'bold',
-                          pointerEvents: 'none',
-                          zIndex: 5
-                        }}
-                      >
-                        🚫 VÙNG PHỤ ĐỀ ĐÁY (Tự Động Bỏ Qua 100%)
-                      </div>
-
-                      {/* Interactive Draggable & Resizable ROI Bounding Box */}
-                      <div
-                        style={{
-                          position: 'absolute',
-                          left: `${customROI.x}%`,
-                          top: `${customROI.y}%`,
-                          width: `${customROI.w}%`,
-                          height: `${customROI.h}%`,
-                          border: '2px solid #38bdf8',
-                          background: 'rgba(56, 189, 248, 0.22)',
-                          boxShadow: '0 0 15px rgba(56, 189, 248, 0.45)',
-                          cursor: isDraggingROI ? 'grabbing' : 'grab',
-                          zIndex: 10,
-                          boxSizing: 'border-box'
-                        }}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          roiDragStart.current = {
-                            mouseX: e.clientX,
-                            mouseY: e.clientY,
-                            startROI: { ...customROI }
-                          };
-                          setIsDraggingROI(true);
-                        }}
-                      >
-                        {/* Live Header Label inside Box */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: '4px',
-                            left: '4px',
-                            background: 'rgba(0, 0, 0, 0.85)',
-                            border: '1px solid #38bdf8',
-                            color: '#38bdf8',
-                            fontSize: '11px',
-                            fontWeight: 'bold',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            pointerEvents: 'none',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          📍 VÙNG QUÉT AI ({customROI.w}% x {customROI.h}%)
-                        </div>
-
-                        {/* Center Drag Hint */}
-                        <div 
-                          style={{ 
-                            position: 'absolute', 
-                            top: '50%', 
-                            left: '50%', 
-                            transform: 'translate(-50%, -50%)', 
-                            color: 'rgba(255,255,255,0.7)', 
-                            fontSize: '11px', 
-                            fontWeight: 'bold', 
-                            pointerEvents: 'none',
-                            textShadow: '0 1px 3px black'
-                          }}
-                        >
-                          ✋ Giữ chuột để kéo di chuyển
-                        </div>
-
-                        {/* Resize Handle: Top-Left */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            left: '-6px',
-                            top: '-6px',
-                            width: '12px',
-                            height: '12px',
-                            background: '#38bdf8',
-                            border: '2px solid #ffffff',
-                            borderRadius: '2px',
-                            cursor: 'nwse-resize',
-                            zIndex: 20
-                          }}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            roiDragStart.current = {
-                              mouseX: e.clientX,
-                              mouseY: e.clientY,
-                              startROI: { ...customROI }
-                            };
-                            setIsResizingROI('tl');
-                          }}
-                        />
-
-                        {/* Resize Handle: Top-Right */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            right: '-6px',
-                            top: '-6px',
-                            width: '12px',
-                            height: '12px',
-                            background: '#38bdf8',
-                            border: '2px solid #ffffff',
-                            borderRadius: '2px',
-                            cursor: 'nesw-resize',
-                            zIndex: 20
-                          }}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            roiDragStart.current = {
-                              mouseX: e.clientX,
-                              mouseY: e.clientY,
-                              startROI: { ...customROI }
-                            };
-                            setIsResizingROI('tr');
-                          }}
-                        />
-
-                        {/* Resize Handle: Bottom-Left */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            left: '-6px',
-                            bottom: '-6px',
-                            width: '12px',
-                            height: '12px',
-                            background: '#38bdf8',
-                            border: '2px solid #ffffff',
-                            borderRadius: '2px',
-                            cursor: 'nesw-resize',
-                            zIndex: 20
-                          }}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            roiDragStart.current = {
-                              mouseX: e.clientX,
-                              mouseY: e.clientY,
-                              startROI: { ...customROI }
-                            };
-                            setIsResizingROI('bl');
-                          }}
-                        />
-
-                        {/* Resize Handle: Bottom-Right */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            right: '-6px',
-                            bottom: '-6px',
-                            width: '12px',
-                            height: '12px',
-                            background: '#38bdf8',
-                            border: '2px solid #ffffff',
-                            borderRadius: '2px',
-                            cursor: 'nwse-resize',
-                            zIndex: 20
-                          }}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            roiDragStart.current = {
-                              mouseX: e.clientX,
-                              mouseY: e.clientY,
-                              startROI: { ...customROI }
-                            };
-                            setIsResizingROI('br');
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex-between mt-2 text-xs text-muted" style={{ maxWidth: '720px', margin: '8px auto 0' }}>
-                      <span>💡 <strong>Hướng dẫn:</strong> Dùng chuột kéo ô màu xanh để di chuyển, hoặc kéo <strong>4 góc vuông</strong> để phóng to/thu nhỏ vùng nhận diện khớp 100% vị trí bảng tên trên phim!</span>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline text-yellow font-bold"
-                        onClick={() => setCustomROI({ x: 2, y: 12, w: 42, h: 74 })}
-                      >
-                        🔄 Đặt Lại Chuẩn Cột Trái
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
-
 
 
           {/* Live Scanning Status & Preview Box */}
@@ -2066,13 +1713,13 @@ export default function CharacterLoreStudio({
 
               {/* Progress Bar */}
               <div style={{ width: '100%', height: '8px', background: 'rgba(255,255,255,0.1)', borderRadius: '4px', overflow: 'hidden' }} className="mb-3">
-                <div 
-                  style={{ 
-                    width: `${visionProgress.percent}%`, 
-                    height: '100%', 
-                    background: 'linear-gradient(90deg, #10b981, #06b6d4)', 
-                    transition: 'width 0.3s ease' 
-                  }} 
+                <div
+                  style={{
+                    width: `${visionProgress.percent}%`,
+                    height: '100%',
+                    background: 'linear-gradient(90deg, #10b981, #06b6d4)',
+                    transition: 'width 0.3s ease'
+                  }}
                 />
               </div>
 
@@ -2216,10 +1863,10 @@ export default function CharacterLoreStudio({
           )}
 
           {/* Video Clip Duration Detector Controls */}
-          <div 
+          <div
             className={`video-detection-bar card-panel flex-between mb-3 ${isDraggingVideo ? 'drag-over' : ''}`}
-            style={{ 
-              flexWrap: 'wrap', 
+            style={{
+              flexWrap: 'wrap',
               gap: '12px',
               border: isDraggingVideo ? '2px dashed var(--cyan-primary)' : '1px solid rgba(6, 182, 212, 0.3)',
               background: isDraggingVideo ? 'rgba(6, 182, 212, 0.15)' : 'rgba(6, 182, 212, 0.08)',
@@ -2312,17 +1959,17 @@ export default function CharacterLoreStudio({
                     const fileSubs = file.subtitles || [];
                     const lastSub = fileSubs[fileSubs.length - 1];
                     const defaultSubDurationSec = lastSub ? Math.round(srtTimeToMs(lastSub.endTime) / 1000) : 0;
-                    
+
                     const isFromMp4 = !!fileDurations[file.id];
                     const actualDurationSec = fileDurations[file.id] || defaultSubDurationSec;
                     const startMs = cumulativeOffsetMs;
                     const endMs = startMs + (actualDurationSec * 1000);
-                    
+
                     cumulativeOffsetMs = endMs + (gapSeconds * 1000);
 
                     return (
-                      <tr 
-                        key={file.id} 
+                      <tr
+                        key={file.id}
                         className={isSelected ? 'selected-row' : ''}
                         onClick={() => toggleSelectFile(file.id)}
                         style={{ cursor: 'pointer' }}
@@ -2460,7 +2107,7 @@ export default function CharacterLoreStudio({
             ) : (
               <div className="history-sessions-list flex-column gap-3">
                 {scanHistory.map((session, sIdx) => (
-                  <div 
+                  <div
                     key={session.id || sIdx}
                     className="history-session-card p-3 rounded-lg border mb-3"
                     style={{
@@ -2498,8 +2145,8 @@ export default function CharacterLoreStudio({
                     {session.characters && session.characters.length > 0 && (
                       <div className="session-preview-row flex-center gap-2 my-2 overflow-x-auto p-2 rounded" style={{ justifyContent: 'flex-start', background: 'rgba(255,255,255,0.03)', maxWidth: '100%', border: '1px solid rgba(255,255,255,0.05)' }}>
                         {session.characters.slice(0, 6).map((c, cIdx) => (
-                          <div 
-                            key={cIdx} 
+                          <div
+                            key={cIdx}
                             className="preview-item-chip flex-center gap-2 p-1 px-2 rounded text-xs"
                             style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', whiteSpace: 'nowrap' }}
                           >

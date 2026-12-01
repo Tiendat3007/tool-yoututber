@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Edit3, Check, X, Search, Download, Upload, RefreshCw, BookOpen, ShieldCheck, HelpCircle, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Edit3, Check, X, Search, Download, Upload, RefreshCw, BookOpen, Sparkles } from 'lucide-react';
 import { DEFAULT_GLOSSARY } from '../data/defaultGlossary';
 
 export default function GlossaryManager({

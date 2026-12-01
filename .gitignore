@@ -32,3 +32,10 @@ dist-ssr
 *.sln
 *.sw?
 
+# Local workspace outputs, videos, projects & Python venv
+outputs/
+projects/
+.venv/
+__pycache__/
+scripts/__pycache__/
+

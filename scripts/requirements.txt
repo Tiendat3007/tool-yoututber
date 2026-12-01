@@ -1,0 +1,7 @@
+opencv-python>=4.8.0
+numpy>=1.24.0
+paddlepaddle>=2.6.0
+paddleocr>=2.7.3
+yt-dlp>=2024.08.0
+# Tùy chọn nhẹ (ONNX, không cần cài PaddlePaddle nếu chỉ dùng --engine rapidocr):
+# rapidocr-onnxruntime>=1.3.0

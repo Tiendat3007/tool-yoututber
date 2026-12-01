@@ -1,11 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   Upload, Sparkles, Download, Clock, Search, Replace, Trash2, Plus,
-  CheckCircle, Check, Play, FileText, Zap, BookOpen, Layers, Eye, RefreshCw, ArrowRight, EyeOff, FolderPlus, Archive, Save
+  Check, FileText, Zap, BookOpen, Layers, Eye, ArrowRight, EyeOff, FolderPlus, Archive, Save
 } from 'lucide-react';
 
-import { parseSRT, generateSRT, generateVTT, shiftSubtitlesTime } from '../utils/srtParser';
-import { localTranslateLine, translateBatchWithGemini, translateBatchWithOrimise, translateSubtitlesWithThreadPool, fixInvertedHonorifics } from '../utils/translator';
+import { generateSRT, generateVTT, shiftSubtitlesTime } from '../utils/srtParser';
+import { localTranslateLine, translateBatchWithGemini, translateBatchWithOrimise, translateSubtitlesWithThreadPool, fixInvertedHonorifics, proofreadOcrSubtitlesWithAI, polishVietnameseSubtitlesWithAI } from '../utils/translator';
 import { PRONOUN_PRESETS } from '../data/defaultGlossary';
 
 import DiffViewer from './DiffViewer';
@@ -26,6 +26,7 @@ export default function SubtitleEditor({
   aiProvider = 'orimise',
   orimiseKey,
   orimiseBaseUrl,
+  geminiKey,
   aiModel,
   concurrency = 4,
   setConcurrency,
@@ -34,6 +35,7 @@ export default function SubtitleEditor({
   customPrompt,
   setCustomPrompt,
   activePresetId,
+  characters = [],
   showDiffLog,
   setShowDiffLog,
   onExtractGlossary,
@@ -63,6 +65,7 @@ export default function SubtitleEditor({
 
   // Translation progress state
   const [isTranslating, setIsTranslating] = useState(false);
+  const [autoProofreadOcr, setAutoProofreadOcr] = useState(false);
   const [translationProgress, setTranslationProgress] = useState('');
 
   const fileInputRef = useRef(null);
@@ -184,7 +187,9 @@ export default function SubtitleEditor({
         baseUrl: orimiseBaseUrl,
         systemPrompt: customPrompt,
         glossary,
-        model: aiModel
+        model: aiModel,
+        activePresetId,
+        characters
       });
 
       if (resultMap.has(sub.index)) {
@@ -227,8 +232,19 @@ export default function SubtitleEditor({
     }));
   };
 
-  // AI Translate Batch with Turbo Multi-Threading Pool
-  const handleAIBatchTranslate = async () => {
+  const isSubtitleUntranslated = (sub) => {
+    const tr = (sub.translatedText || '').trim();
+    const orig = (sub.originalText || '').trim();
+    return sub.status === 'untranslated' || !tr || (orig && tr === orig) || /[\u4e00-\u9fff]/.test(tr);
+  };
+
+  const untranslatedCount = useMemo(
+    () => subtitles.filter(isSubtitleUntranslated).length,
+    [subtitles]
+  );
+
+  // AI Translate Batch with Turbo Multi-Threading Pool + Incremental Chunk Auto-save
+  const handleAIBatchTranslate = async (onlyUntranslated = false) => {
     const isOrimise = aiProvider === 'orimise';
     const activeKey = isOrimise ? orimiseKey : geminiKey;
 
@@ -237,52 +253,150 @@ export default function SubtitleEditor({
       return;
     }
 
-    const targetSubtitles = selectedIds.length > 0
-      ? subtitles.filter(s => selectedIds.includes(s.id))
-      : subtitles;
+    const targetSubtitles = onlyUntranslated
+      ? subtitles.filter(isSubtitleUntranslated)
+      : (selectedIds.length > 0
+        ? subtitles.filter(s => selectedIds.includes(s.id))
+        : subtitles);
 
-    if (targetSubtitles.length === 0) return;
+    if (targetSubtitles.length === 0) {
+      if (onlyUntranslated) {
+        alert('Tất cả các dòng đã được dịch xong!');
+      }
+      return;
+    }
 
     setIsTranslating(true);
     const providerName = isOrimise ? `Orimise (${aiModel})` : `Gemini (${aiModel})`;
-    setTranslationProgress(`⚡ Đang khởi chạy ${concurrency} luồng Turbo dịch ${targetSubtitles.length} dòng qua ${providerName}...`);
 
     try {
+      let effectiveTargets = targetSubtitles;
+      const hasChinese = targetSubtitles.some(s => /[\u4e00-\u9fff]/.test(s.originalText || ''));
+      if (autoProofreadOcr && hasChinese) {
+        setTranslationProgress(`🛠️ Đang sửa lỗi OCR tiếng Trung trước khi dịch (${providerName})...`);
+        const fixedList = await proofreadOcrSubtitlesWithAI({
+          subtitles: targetSubtitles,
+          aiProvider,
+          orimiseKey,
+          orimiseBaseUrl,
+          geminiKey,
+          aiModel,
+          keepTranslatedText: true,
+          onProgress: (done, total) => {
+            setTranslationProgress(`🛠️ Đang hiệu đính OCR tiếng Trung ${done}/${total} khối...`);
+          }
+        });
+        const fixedMap = new Map(fixedList.map(s => [s.index, s.originalText]));
+        effectiveTargets = targetSubtitles.map(s => ({
+          ...s,
+          originalText: fixedMap.get(s.index) || s.originalText
+        }));
+        setSubtitles(prev => prev.map(s => (
+          fixedMap.has(s.index) ? { ...s, originalText: fixedMap.get(s.index) } : s
+        )));
+      }
+
+      setTranslationProgress(`⚡ Đang khởi chạy ${concurrency} luồng Turbo dịch ${effectiveTargets.length} dòng qua ${providerName}...`);
+
       const resultMap = await translateSubtitlesWithThreadPool({
-        subtitles: targetSubtitles,
+        subtitles: effectiveTargets,
         isOrimise,
         apiKey: activeKey,
         baseUrl: orimiseBaseUrl,
         systemPrompt: customPrompt,
         glossary,
         model: aiModel,
+        activePresetId,
+        characters,
         batchSize: Number(translateBatchSize) || 60, // User selectable (30, 45, 60, 80, 100)
         concurrency: concurrency,
+        onChunkTranslated: (chunkMap) => {
+          setSubtitles(prev => prev.map(sub => {
+            if (chunkMap.has(sub.index)) {
+              return {
+                ...sub,
+                previousText: sub.translatedText,
+                translatedText: chunkMap.get(sub.index),
+                status: 'translated'
+              };
+            }
+            return sub;
+          }));
+        },
         onProgress: (doneChunks, totalChunks, doneLines, total) => {
           setTranslationProgress(
-            `⚡ Turbo ${concurrency} Luồng (${providerName}): Đã xong ${doneChunks}/${totalChunks} khối (${Math.round((doneChunks / totalChunks) * 100)}%) — ${doneLines}/${total} dòng...`
+            `⚡ Turbo ${concurrency} Luồng (${providerName}): Đã xong & tự lưu ${doneChunks}/${totalChunks} khối (${Math.round((doneChunks / totalChunks) * 100)}%) — ${doneLines}/${total} dòng...`
           );
         }
       });
 
+      if (resultMap.size === 0) {
+        alert('Không nhận được kết quả dịch nào từ AI. Vui lòng kiểm tra lại API Key, Model hoặc kết nối mạng trong Cấu Hình AI.');
+        return;
+      }
 
+      setTranslationProgress(`🎉 Dịch AI hoàn tất & đã tự lưu ${resultMap.size} dòng bằng ${providerName}!`);
+      setTimeout(() => setTranslationProgress(''), 3000);
+    } catch (err) {
+      alert(`Lỗi khi dịch AI (các khối đã xong trước đó đã được tự lưu): ${err.message}`);
+    } finally {
+      setIsTranslating(false);
+    }
+  };
 
-      setSubtitles(subtitles.map(sub => {
-        if (resultMap.has(sub.index)) {
+  const handlePolishAllAI = async () => {
+    if (!subtitles || subtitles.length === 0) {
+      alert('Chưa có phụ đề nào để hậu kiểm!');
+      return;
+    }
+    const isOrimise = aiProvider === 'orimise';
+    const activeKey = isOrimise ? orimiseKey : geminiKey;
+    if (!activeKey) {
+      alert(`Vui lòng nhập ${isOrimise ? 'Orimise' : 'Google Gemini'} API Key trong menu Cấu hình AI!`);
+      return;
+    }
+
+    const targets = selectedIds.length > 0
+      ? subtitles.filter(s => selectedIds.includes(s.id))
+      : subtitles;
+
+    setIsTranslating(true);
+    const providerName = isOrimise ? `Orimise (${aiModel})` : `Gemini (${aiModel})`;
+    setTranslationProgress(`✨ Đang hậu kiểm & chuẩn hóa ${targets.length} dòng qua ${providerName}...`);
+
+    try {
+      const polishedMap = await polishVietnameseSubtitlesWithAI({
+        subtitles: targets,
+        aiProvider,
+        orimiseKey,
+        orimiseBaseUrl,
+        geminiKey,
+        aiModel,
+        characters,
+        onProgress: (done, total) => {
+          setTranslationProgress(`✨ Đang hậu kiểm & rút gọn theo nhịp đọc ${done}/${total} khối...`);
+        }
+      });
+
+      let changed = 0;
+      setSubtitles(prev => prev.map(sub => {
+        const nextText = polishedMap.get(sub.index);
+        if (nextText && nextText.trim() && nextText !== sub.translatedText) {
+          changed++;
           return {
             ...sub,
             previousText: sub.translatedText,
-            translatedText: resultMap.get(sub.index),
+            translatedText: nextText,
             status: 'translated'
           };
         }
         return sub;
       }));
 
-      setTranslationProgress(`🎉 Dịch AI hoàn tất siêu tốc bằng ${providerName}!`);
-      setTimeout(() => setTranslationProgress(''), 3000);
+      setTranslationProgress(`🎉 Hậu kiểm hoàn tất: đã tinh chỉnh ${changed}/${targets.length} dòng!`);
+      setTimeout(() => setTranslationProgress(''), 3500);
     } catch (err) {
-      alert(`Lỗi khi dịch AI: ${err.message}`);
+      alert(`Lỗi khi hậu kiểm AI: ${err.message}`);
     } finally {
       setIsTranslating(false);
     }
@@ -666,13 +780,50 @@ export default function SubtitleEditor({
                 </div>
               )}
 
+              <label
+                className="toggle-pill"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                title="Tự động quét sửa lỗi nhận diện chữ Hán (OCR) và câu bị cắt lửng trước khi dịch sang tiếng Việt"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoProofreadOcr}
+                  onChange={(e) => setAutoProofreadOcr(e.target.checked)}
+                  disabled={isTranslating}
+                />
+                <span>🛠️ Sửa lỗi OCR Hán trước khi dịch</span>
+              </label>
+
               <button
                 className="btn btn-purple btn-sm font-bold"
-                onClick={handleAIBatchTranslate}
+                onClick={() => handleAIBatchTranslate(false)}
                 disabled={isTranslating}
                 title={`Dịch bằng AI ${aiProvider === 'orimise' ? `Orimise (${aiModel})` : `Gemini (${aiModel})`} - ${translateBatchSize} dòng/request`}
               >
                 <Sparkles size={16} /> Dịch AI {selectedIds.length > 0 ? `${selectedIds.length} Dòng Đã Chọn` : `File Này (${subtitles.length} dòng)`} ({concurrency} Luồng, {translateBatchSize} dòng/req)
+              </button>
+
+              {untranslatedCount > 0 && untranslatedCount < subtitles.length && (
+                <button
+                  className="btn btn-sm font-bold"
+                  style={{ background: 'rgba(16, 185, 129, 0.16)', border: '1px solid #10b981', color: '#34d399' }}
+                  onClick={() => handleAIBatchTranslate(true)}
+                  disabled={isTranslating}
+                  title="Chỉ dịch tiếp các dòng chưa dịch hoặc còn sót chữ Trung, giữ nguyên các dòng đã dịch"
+                >
+                  <Sparkles size={15} /> Dịch Tiếp ({untranslatedCount} dòng thiếu)
+                </button>
+              )}
+
+              <button
+                className="btn btn-sm font-bold flex-center gap-1"
+                onClick={handlePolishAllAI}
+                disabled={isTranslating}
+                style={{ background: 'rgba(56, 189, 248, 0.14)', border: '1px solid #38bdf8', color: '#7dd3fc' }}
+                title="Hậu kiểm toàn bộ bản dịch: xóa từ nước ngoài/chữ Hán sót, sửa câu cứng Hán-Việt, đồng bộ xưng hô và rút gọn câu quá dài cho khớp thời lượng đọc TTS"
+              >
+                <Sparkles size={15} />
+                <span>✨ Hậu Kiểm &amp; Chuẩn Hóa AI</span>
               </button>
 
 

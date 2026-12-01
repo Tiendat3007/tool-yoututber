@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Files, FileText, FolderPlus, Archive, Trash2, Plus, Download, Sparkles, BookOpen, Zap, Search, ArrowUpDown, Filter, Eraser, CheckCircle2, Check, CheckSquare, Square, Layers } from 'lucide-react';
+import { Files, FileText, FolderPlus, Archive, Trash2, Plus, Download, Sparkles, BookOpen, Zap, Search, ArrowUpDown, Filter, Eraser, CheckCircle2, Check, Layers } from 'lucide-react';
 
 export default function FileListPanel({
   files,

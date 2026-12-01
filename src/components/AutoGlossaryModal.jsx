@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Sparkles, Check, CheckSquare, Square, Plus, BookOpen, Tag, Edit2, Search, Download, Trash2, Copy } from 'lucide-react';
+import { X, Sparkles, Check, CheckSquare, Square, Plus, Search, Trash2, Copy } from 'lucide-react';
 
 export default function AutoGlossaryModal({
   isOpen,
